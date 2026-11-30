@@ -85,6 +85,7 @@ public class PuebloProtocol : TelnetProtocolPluginBase
 	private volatile PuebloClient? _announced;
 
 	private Func<PuebloClient, ValueTask>? _onPuebloEnabled;
+	private Func<PuebloClient, bool>? _declineWhen;
 	private Func<ValueTask>? _onPuebloOffered;
 	private volatile PuebloClient? _client;
 	private volatile bool _serverOffered;
@@ -125,6 +126,24 @@ public class PuebloProtocol : TelnetProtocolPluginBase
 	public PuebloProtocol OnPuebloEnabled(Func<PuebloClient, ValueTask>? callback)
 	{
 		_onPuebloEnabled = callback;
+		return this;
+	}
+
+	/// <summary>
+	/// Server mode: a check run on each <c>PUEBLOCLIENT</c> line before it is answered. When it returns
+	/// <see langword="true"/> the line is consumed and nothing is sent: the client gets no start sequence, stays
+	/// in the mode it is in, and <see cref="OnPuebloEnabled"/> is not called. A later line is checked again.
+	/// </summary>
+	/// <remarks>
+	/// For a client that has already negotiated another markup dialect. MUSHclient, for one, accepts MXP and
+	/// answers the hello as well, and the start sequence's <c>&lt;img xch_mode=purehtml&gt;</c> makes it start a
+	/// line only at <c>&lt;BR&gt;</c> even in MXP mode. A server that would rather keep MXP declines here.
+	/// </remarks>
+	/// <param name="predicate">Receives what the client said about itself; <see langword="null"/> answers every line.</param>
+	/// <returns>This instance for fluent chaining</returns>
+	public PuebloProtocol DeclineHandshakeWhen(Func<PuebloClient, bool>? predicate)
+	{
+		_declineWhen = predicate;
 		return this;
 	}
 
@@ -258,6 +277,12 @@ public class PuebloProtocol : TelnetProtocolPluginBase
 
 		var client = Parse(text);
 
+		if (_client is null && Declines(client, context))
+		{
+			context.Logger.LogDebug("PUEBLOCLIENT declined; the client stays in the mode it is in");
+			return true;
+		}
+
 		if (_client is not null)
 		{
 			// PennMUSH parses every PUEBLOCLIENT line before deciding what to answer (src/bsd.c), so a
@@ -335,6 +360,25 @@ public class PuebloProtocol : TelnetProtocolPluginBase
 		await OnNegotiatedAsync(true);
 		await InvokeAsync(_onPuebloEnabled is { } enabled ? () => enabled(announced) : null, context);
 		return true;
+	}
+
+	/// <summary>
+	/// The host's <see cref="DeclineHandshakeWhen"/> check. A throw from it is logged and answers the handshake,
+	/// as if no check had been set.
+	/// </summary>
+	private bool Declines(PuebloClient client, IProtocolContext context)
+	{
+		if (_declineWhen is not { } predicate) return false;
+
+		try
+		{
+			return predicate(client);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			context.Logger.LogError(ex, "A Pueblo decline check threw. The handshake is answered.");
+			return false;
+		}
 	}
 
 	/// <summary>
