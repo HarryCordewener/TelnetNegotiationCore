@@ -785,6 +785,21 @@ public static class PluginConfigurationExtensions
     }
 
     /// <summary>
+    /// Sets the check that lets a server decline a client's Pueblo handshake. See
+    /// <see cref="PuebloProtocol.DeclineHandshakeWhen"/>.
+    /// </summary>
+    /// <param name="context">The plugin configuration context</param>
+    /// <param name="predicate">True to send the client nothing; receives what the client said about itself</param>
+    /// <returns>The configuration context for continued chaining</returns>
+    public static PluginConfigurationContext<PuebloProtocol> DeclineHandshakeWhen(
+        this PluginConfigurationContext<PuebloProtocol> context,
+        Func<PuebloClient, bool>? predicate)
+    {
+        context.Plugin.DeclineHandshakeWhen(predicate);
+        return context;
+    }
+
+    /// <summary>
     /// Sets the callback run when the terminal answers a probe. See
     /// <see cref="TerminalQueryProtocol.OnTerminalReport"/>.
     /// </summary>

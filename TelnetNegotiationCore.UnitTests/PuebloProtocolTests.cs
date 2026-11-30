@@ -45,7 +45,8 @@ public class PuebloProtocolTests : BaseTest
 	private static async Task<Peer> PeerAsync(
 		TelnetInterpreter.TelnetMode mode = TelnetInterpreter.TelnetMode.Server,
 		bool withPueblo = true,
-		bool callbackThrows = false)
+		bool callbackThrows = false,
+		Func<PuebloClient, bool> declineWhen = null)
 	{
 		var peer = new Peer();
 		TelnetInterpreterBuilder builder = new TelnetInterpreterBuilder()
@@ -76,7 +77,8 @@ public class PuebloProtocolTests : BaseTest
 				{
 					Interlocked.Increment(ref peer.Offered);
 					return ValueTask.CompletedTask;
-				});
+				})
+				.DeclineHandshakeWhen(declineWhen);
 		}
 
 		peer.Interpreter = await builder.BuildAsync();
@@ -105,6 +107,43 @@ public class PuebloProtocolTests : BaseTest
 		await Assert.That(peer.Pueblo.IsPuebloActive).IsTrue();
 		await Assert.That(peer.Enabled).Count().IsEqualTo(1);
 		await Assert.That(peer.Enabled[0]).IsEqualTo(new PuebloClient("2.50", "0123456789abcdef"));
+	}
+
+	/// <summary>
+	/// A declined handshake is consumed, and the client is sent nothing: no start sequence puts it into HTML mode.
+	/// A later line is checked again.
+	/// </summary>
+	[Test]
+	public async Task ADeclinedHandshake_IsConsumed_AndAnsweredWithNothing()
+	{
+		var decline = true;
+		var peer = await PeerAsync(declineWhen: _ => decline);
+
+		await peer.FeedAsync("PUEBLOCLIENT 2.50\r\nlook\r\n");
+
+		await Assert.That(peer.Wired).DoesNotContain("xch_mode");
+		await Assert.That(peer.Submitted).Contains("look");
+		await Assert.That(peer.Submitted).Count().IsEqualTo(1)
+			.Because("the declined handshake must not reach the application as a command");
+		await Assert.That(peer.Pueblo.IsPuebloActive).IsFalse();
+		await Assert.That(peer.Enabled).IsEmpty();
+
+		decline = false;
+		await peer.FeedAsync("PUEBLOCLIENT 2.50\r\n");
+
+		await Assert.That(peer.Wired).Contains(PuebloProtocol.Start);
+		await Assert.That(peer.Pueblo.IsPuebloActive).IsTrue();
+	}
+
+	[Test]
+	public async Task AThrowingDeclineCheck_AnswersTheHandshake()
+	{
+		var peer = await PeerAsync(declineWhen: _ => throw new InvalidOperationException("host failure"));
+
+		await peer.FeedAsync("PUEBLOCLIENT 2.50\r\n");
+
+		await Assert.That(peer.Wired).Contains(PuebloProtocol.Start);
+		await Assert.That(peer.Pueblo.IsPuebloActive).IsTrue();
 	}
 
 	[Test]

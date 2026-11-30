@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `DeclineHandshakeWhen` on the Pueblo plugin (server): a check on each `PUEBLOCLIENT` line. When it returns true the
+  line is consumed and the client is sent no start sequence, so a client that also negotiated MXP (MUSHclient does
+  both by default) is not moved into `xch_mode=purehtml`, where it starts a line only at `<BR>`.
 - `TelnetWebSocketClient.ConnectAsync(uri, invoker, configure, bridges)`: connects through the caller's
   `HttpMessageInvoker`, the redial with no subprotocol included. A `SocketsHttpHandler` whose `ConnectCallback` dials
   addresses already vetted gets the retry and the bridged names without the library resolving the name again.
