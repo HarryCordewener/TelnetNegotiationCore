@@ -110,4 +110,41 @@ public class TlsDetectionTests
         await tlsClient.FlushAsync();
         await Assert.That(await ReadFirstAsync(result.Transport)).StartsWith("o");
     }
+    [Test]
+    public async Task CancellingReachesAHandshakeThatStalls()
+    {
+        using var cert = SelfSigned();
+        var (server, client) = await ConnectedPairAsync();
+        using var _ = server;
+        using var __ = client;
+
+        // The first byte of a ClientHello, and then nothing.
+        await client.GetStream().WriteAsync(new byte[] { 0x16 });
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+
+        var detect = TelnetTransport.DetectTlsAsync(
+            server, new TelnetTlsDetection(cert) { Timeout = TimeSpan.FromSeconds(5) }, cancel.Token);
+
+        await Assert.That(async () => await detect.WaitAsync(TimeSpan.FromSeconds(10)))
+            .Throws<OperationCanceledException>();
+    }
+
+    [Test]
+    public async Task ClosingATlsTransportDisposesTheTlsStream()
+    {
+        using var cert = SelfSigned();
+        var (server, client) = await ConnectedPairAsync();
+        using var _ = server;
+        using var __ = client;
+
+        using var tlsClient = new SslStream(client.GetStream(), false, (_, _, _, _) => true);
+        var handshake = tlsClient.AuthenticateAsClientAsync("localhost");
+        var result = await TelnetTransport.DetectTlsAsync(server, new TelnetTlsDetection(cert) { Timeout = TimeSpan.FromSeconds(5) });
+        await handshake;
+
+        await result.Transport.CloseAsync(CancellationToken.None);
+
+        await Assert.That(() => result.Tls!.Write(new byte[] { 1 })).Throws<ObjectDisposedException>();
+        await Assert.That(server.Connected).IsFalse();
+    }
 }

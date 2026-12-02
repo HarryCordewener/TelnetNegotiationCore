@@ -206,6 +206,39 @@ public class MCCPExpansionLimitTests : BaseTest
         await client.DisposeAsync();
     }
 
+    /// <summary>MCCP1 and MCCP2 compress the same direction, so a stream behind either marker is
+    /// charged to one total.</summary>
+    [Test]
+    public async Task AnMccp1StreamAndAnMccp2StreamShareOneLimit()
+    {
+        var log = new CapturingLogger(logger);
+        var client = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+            .UseMode(TelnetInterpreter.TelnetMode.Client)
+            .UseLogger(log)
+            .OnSubmit(NoOpSubmitCallback)
+            .OnNegotiation(_ => ValueTask.CompletedTask)
+            .AddPlugin<MCCPProtocol>()
+                .WithMaxInflatedBytes(64 * 1024));
+
+        await InterpretAndWaitAsync(client, WillMccp2);
+        var plugin = client.PluginManager!.GetPlugin<MCCPProtocol>()!;
+
+        await InterpretAndWaitAsync(client,
+            [(byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP1, (byte)Trigger.WILL, (byte)Trigger.SE]);
+        await InterpretAndWaitAsync(client, DeflateFinished(Text(500)));
+        await PollUntilAsync(() => !plugin.IsMCCP2Enabled, timeoutMs: 30_000);
+        await Assert.That(log.Entries(LogLevel.Error)).IsEmpty();
+
+        await InterpretAndWaitAsync(client, StartMccp2);
+        await InterpretAndWaitAsync(client, Deflate(Text(500)));
+        await PollUntilAsync(() => log.Entries(LogLevel.Error).Any(), timeoutMs: 30_000);
+
+        await Assert.That(log.Entries(LogLevel.Error).Any(x => x.Contains("past the limit"))).IsTrue();
+        await Assert.That(plugin.IsMCCP2Enabled).IsFalse();
+
+        await client.DisposeAsync();
+    }
+
     [Test]
     public async Task TheNewSettingsAreChecked()
     {

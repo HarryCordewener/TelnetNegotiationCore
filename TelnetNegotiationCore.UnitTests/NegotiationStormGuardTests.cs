@@ -98,6 +98,22 @@ public class NegotiationStormGuardTests : BaseTest
     }
 
     [Test]
+    public async Task AnInterpreterAnswersAgainOnceTheWindowEnds()
+    {
+        var (interpreter, written, _) = await ServerAsync(b => b.WithNegotiationStormGuard(10, TimeSpan.FromMilliseconds(300)));
+
+        await InterpretAndWaitAsync(interpreter, Flood(50));
+        await Assert.That(Refusals(written)).IsEqualTo(10);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        await InterpretAndWaitAsync(interpreter, Flood(1));
+
+        await Assert.That(Refusals(written)).IsEqualTo(11);
+        await Assert.That(interpreter.SuppressedNegotiationAnswers).IsEqualTo(40);
+        await interpreter.DisposeAsync();
+    }
+
+    [Test]
     public async Task TheSettingsAreChecked()
     {
         await Assert.That(() => new TelnetInterpreterBuilder().WithNegotiationStormGuard(0)).Throws<ArgumentOutOfRangeException>();

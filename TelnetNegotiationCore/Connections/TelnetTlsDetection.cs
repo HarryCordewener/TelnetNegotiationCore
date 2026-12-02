@@ -114,12 +114,18 @@ public static partial class TelnetTransport
 			}
 			else
 			{
-				await tls.AuthenticateAsServerAsync(
-					detection.ServerCertificate,
-					clientCertificateRequired: false,
-					enabledSslProtocols: SslProtocols.None,
-					checkCertificateRevocation: false);
+				await AuthenticateAsServerAsync(tls, detection.ServerCertificate, cancellationToken);
 			}
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException && cancellationToken.IsCancellationRequested)
+		{
+			// netstandard2.0 cancels by disposing the stream, which surfaces as an I/O error.
+#if NETSTANDARD2_0
+			tls.Dispose();
+#else
+			await tls.DisposeAsync();
+#endif
+			throw new OperationCanceledException(cancellationToken);
 		}
 		catch
 		{
@@ -131,11 +137,48 @@ public static partial class TelnetTransport
 			throw;
 		}
 
-		return new TelnetTlsDetectionResult(new StreamTransport(tls, () =>
+		return new TelnetTlsDetectionResult(new StreamTransport(tls, async () =>
 		{
-			client.Close();
-			return default;
+			try
+			{
+#if NETSTANDARD2_0
+				tls.Dispose();
+				await Task.CompletedTask;
+#else
+				await tls.DisposeAsync();
+#endif
+			}
+			finally
+			{
+				client.Close();
+			}
 		}), tls);
+	}
+
+	/// <summary>The default handshake: no client certificate, the system's protocols, and the caller's
+	/// cancellation reaching the handshake itself.</summary>
+	private static async Task AuthenticateAsServerAsync(
+		SslStream tls, X509Certificate certificate, CancellationToken cancellationToken)
+	{
+#if NETSTANDARD2_0
+		// No overload here takes a token, so cancelling closes the stream under the handshake.
+		using (cancellationToken.Register(static state => ((SslStream)state!).Dispose(), tls))
+		{
+			await tls.AuthenticateAsServerAsync(
+				certificate,
+				clientCertificateRequired: false,
+				enabledSslProtocols: SslProtocols.None,
+				checkCertificateRevocation: false);
+		}
+#else
+		await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+		{
+			ServerCertificate = certificate,
+			ClientCertificateRequired = false,
+			EnabledSslProtocols = SslProtocols.None,
+			CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+		}, cancellationToken);
+#endif
 	}
 
 	/// <summary>

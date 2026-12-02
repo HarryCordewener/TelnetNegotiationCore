@@ -310,7 +310,7 @@ public class MCCPProtocol : TelnetProtocolPluginBase
             _maxExpansionRatio,
             _expansionRatioFloor,
             _maxInflatedBytes,
-            version == 2 ? _mccp2Budget : _mccp3Budget));
+            version == 3 ? _mccp3Budget : _mccp2Budget));
         SetEnabled(version, true);
 
         if (_onCompressionEnabled != null)
