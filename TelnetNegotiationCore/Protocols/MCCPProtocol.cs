@@ -132,6 +132,66 @@ public class MCCPProtocol : TelnetProtocolPluginBase
         return this;
     }
 
+    private long _expansionRatioFloor = MCCPInflateTransform.ExpansionRatioFloorBytes;
+
+    /// <summary>
+    /// Sets how much a peer's stream may inflate before <see cref="WithMaxExpansionRatio"/> is applied to it
+    /// (default one mebibyte).
+    /// </summary>
+    /// <param name="bytes">Inflated bytes before the ratio is judged. At least 1.</param>
+    /// <returns>This instance for fluent chaining</returns>
+    /// <remarks>
+    /// The floor stops a short stream being condemned by a ratio taken from a handful of bytes. A lower floor
+    /// catches a decompression bomb sooner, after less work, at the risk of refusing a small stream that
+    /// happens to compress very well.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The floor is less than 1.</exception>
+    public MCCPProtocol WithExpansionRatioFloor(long bytes)
+    {
+        if (bytes < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytes), bytes, "The floor must be at least one byte.");
+        }
+
+        _expansionRatioFloor = bytes;
+        return this;
+    }
+
+    private long _maxInflatedBytes;
+    private readonly MCCPInflateBudget _mccp2Budget = new();
+    private readonly MCCPInflateBudget _mccp3Budget = new();
+
+    /// <summary>
+    /// Sets the most this side will inflate from the peer over the life of the connection, in bytes. No limit
+    /// unless this is called.
+    /// </summary>
+    /// <param name="bytes">The total. At least 1.</param>
+    /// <returns>This instance for fluent chaining</returns>
+    /// <remarks>
+    /// <para>
+    /// The total covers every compressed stream the peer starts in that direction, so ending a stream and
+    /// starting another does not reset it. Going past it is treated as a corrupt stream is: an <c>Error</c>
+    /// log, the inflater stopped, and <c>IsMCCP2Enabled</c> / <c>IsMCCP3Enabled</c> back to
+    /// <see langword="false"/>.
+    /// </para>
+    /// <para>
+    /// A MUD's output to a client over a long session is large and legitimate, so this is mostly for a
+    /// server receiving MCCP3, where what a player types is small and a generous total is easy to set.
+    /// The ratio from <see cref="WithMaxExpansionRatio"/> applies either way.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The total is less than 1.</exception>
+    public MCCPProtocol WithMaxInflatedBytes(long bytes)
+    {
+        if (bytes < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytes), bytes, "The limit must be at least one byte.");
+        }
+
+        _maxInflatedBytes = bytes;
+        return this;
+    }
+
     private CompressionLevel _compressionLevel = CompressionLevel.Optimal;
 
     /// <summary>
@@ -247,7 +307,10 @@ public class MCCPProtocol : TelnetProtocolPluginBase
             context.Logger,
             () => OnInboundStreamFailedAsync(version),
             () => OnInboundStreamEndedAsync(version),
-            _maxExpansionRatio));
+            _maxExpansionRatio,
+            _expansionRatioFloor,
+            _maxInflatedBytes,
+            version == 2 ? _mccp2Budget : _mccp3Budget));
         SetEnabled(version, true);
 
         if (_onCompressionEnabled != null)

@@ -74,6 +74,9 @@ internal sealed class MCCPInflateTransform : IInboundChunkTransform
 	private readonly Func<ValueTask> _onFailureAsync;
 	private readonly Func<ValueTask> _onStreamEndAsync;
 	private readonly int _maxExpansionRatio;
+	private readonly long _expansionRatioFloor;
+	private readonly long _maxInflatedBytes;
+	private readonly MCCPInflateBudget? _budget;
 	private readonly Inflater _inflater = new();
 	private readonly byte[] _output = new byte[OutputChunkSize];
 	private long _compressedIn;
@@ -105,16 +108,30 @@ internal sealed class MCCPInflateTransform : IInboundChunkTransform
 	/// The cumulative expansion a peer may reach past <see cref="ExpansionRatioFloorBytes"/>. See
 	/// <see cref="DefaultMaxExpansionRatio"/>.
 	/// </param>
+	/// <param name="expansionRatioFloor">
+	/// Output allowed before the ratio is judged. See <see cref="ExpansionRatioFloorBytes"/>.
+	/// </param>
+	/// <param name="maxInflatedBytes">
+	/// The most this direction may inflate, counted in <paramref name="budget"/> across every stream the
+	/// connection carries. 0 is no limit.
+	/// </param>
+	/// <param name="budget">Where the inflated total is kept, so a fresh stream does not start it again.</param>
 	public MCCPInflateTransform(
 		ILogger logger,
 		Func<ValueTask> onFailureAsync,
 		Func<ValueTask> onStreamEndAsync,
-		int maxExpansionRatio = DefaultMaxExpansionRatio)
+		int maxExpansionRatio = DefaultMaxExpansionRatio,
+		long expansionRatioFloor = ExpansionRatioFloorBytes,
+		long maxInflatedBytes = 0,
+		MCCPInflateBudget? budget = null)
 	{
 		_logger = logger;
 		_onFailureAsync = onFailureAsync;
 		_onStreamEndAsync = onStreamEndAsync;
 		_maxExpansionRatio = maxExpansionRatio;
+		_expansionRatioFloor = expansionRatioFloor;
+		_maxInflatedBytes = maxInflatedBytes;
+		_budget = budget;
 	}
 
 	/// <inheritdoc />
@@ -174,6 +191,7 @@ internal sealed class MCCPInflateTransform : IInboundChunkTransform
 		// call that ends its stream still blew it, and leaving that call out of the accounting would
 		// make the running total quietly wrong for anyone who reads it later.
 		_inflatedOut += written;
+		if (_budget is not null) _budget.Inflated += written;
 
 		if (_inflater.IsFinished)
 		{
@@ -266,13 +284,27 @@ internal sealed class MCCPInflateTransform : IInboundChunkTransform
 	/// zeros costs about 430 ms of a core, against 1 ms for 4 KiB of plain telnet.
 	/// </remarks>
 	private bool ExpansionIsImplausible() =>
-		_inflatedOut > ExpansionRatioFloorBytes
-		&& _inflatedOut > _compressedIn * (long)_maxExpansionRatio;
+		BudgetIsSpent()
+		|| (_inflatedOut > _expansionRatioFloor
+			&& _inflatedOut > _compressedIn * (long)_maxExpansionRatio);
+
+	/// <summary>Whether this direction has inflated more than <c>WithMaxInflatedBytes</c> allows.</summary>
+	private bool BudgetIsSpent() =>
+		_maxInflatedBytes > 0 && (_budget?.Inflated ?? _inflatedOut) > _maxInflatedBytes;
 
 	private ValueTask<InboundDecodeResult> FailImplausibleAsync(int consumed)
 	{
 		_failed = true;
 		_unreported = 0;
+		if (BudgetIsSpent())
+		{
+			_logger.LogError(
+				"MCCP: the peer's compressed input has inflated to {InflatedBytes} bytes, past the limit of {Limit}. "
+				+ "Decompression stopped",
+				_budget?.Inflated ?? _inflatedOut, _maxInflatedBytes);
+			return FailAsync(consumed);
+		}
+
 		_logger.LogError(
 			"MCCP: the peer's stream claims to expand {InflatedBytes} bytes out of {CompressedBytes} "
 			+ "({Ratio}:1, ceiling {Ceiling}:1). Decompression stopped",
@@ -297,6 +329,18 @@ internal sealed class MCCPInflateTransform : IInboundChunkTransform
 	{
 		// The inflater holds no unmanaged state.
 	}
+}
+
+/// <summary>
+/// The inflated total for one direction of one connection, shared by every stream it carries.
+/// </summary>
+/// <remarks>
+/// A peer may end its stream and start another as often as it likes; keeping the total here, rather than in
+/// the transform, stops that from resetting <c>WithMaxInflatedBytes</c>.
+/// </remarks>
+internal sealed class MCCPInflateBudget
+{
+	public long Inflated { get; set; }
 }
 
 /// <summary>

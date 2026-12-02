@@ -77,6 +77,19 @@ All notable changes to this project will be documented in this file.
   aborts the socket after it, instead of waiting forever. `Timeout.InfiniteTimeSpan` turns it off.
 - The TestServer runs one `ITelnetSession` over TCP and every telnet WebSocket subprotocol. The TestClient connects
   over a WebSocket when given a `ws://` or `wss://` address.
+- **`WithNegotiationStormGuard(threshold, window)`**: past `threshold` `WILL`/`WONT`/`DO`/`DONT` from the peer in
+  one window (100 in a second by default), the answers they would produce are not sent until the window ends.
+  Off by default. `TelnetInterpreter.SuppressedNegotiationAnswers` counts what was held back.
+- **Are You There.** `IAC AYT` now has its own transition in the core machine. `AnswerAreYouThere(reply)` answers
+  it with a line (`[Yes]` by default) and `OnAreYouThere(telnet => …)` with a callback. Off by default: as before,
+  an AYT is read and nothing is sent.
+- **MCCP limits.** `MCCPProtocol.WithMaxInflatedBytes(bytes)` caps what a peer may inflate over the connection,
+  across every stream it starts. `WithExpansionRatioFloor(bytes)` sets how much may inflate before
+  `WithMaxExpansionRatio` is judged (still 1 MiB by default).
+- **TLS and plain telnet on one port.** `TelnetTransport.DetectTlsAsync(client, new TelnetTlsDetection(certificate))`
+  peeks at a newly accepted client's first byte and starts TLS when it is a ClientHello (`0x16`); a client that sends
+  something else, or nothing within `Timeout` (250 ms by default), is plain telnet and keeps its first byte.
+  Opt-in.
 
 ### Changed
 

@@ -14,7 +14,7 @@ namespace TelnetNegotiationCore.Connections;
 /// <summary>
 /// The built-in <see cref="ITelnetTransport"/>s.
 /// </summary>
-public static class TelnetTransport
+public static partial class TelnetTransport
 {
 	/// <summary>
 	/// A duplex pipe, such as Kestrel's <c>ConnectionContext.Transport</c>.

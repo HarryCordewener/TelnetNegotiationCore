@@ -134,4 +134,109 @@ public class MCCPExpansionLimitTests : BaseTest
 
         await client.DisposeAsync();
     }
+
+    private static byte[] DeflateFinished(byte[] payload)
+    {
+        using var sink = new MemoryStream();
+        using (var z = new ZLibStream(sink, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            z.Write(payload, 0, payload.Length);
+        }
+        return sink.ToArray();
+    }
+
+    private static byte[] Text(int lines) =>
+        Enumerable.Range(0, lines).SelectMany(_ => Encoding.ASCII.GetBytes(
+            "You are standing in an open field west of a white house, with a boarded front door.\r\n")).ToArray();
+
+    [Test]
+    public async Task AnAbsoluteLimitStopsTheInflater()
+    {
+        var log = new CapturingLogger(logger);
+        var client = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+            .UseMode(TelnetInterpreter.TelnetMode.Client)
+            .UseLogger(log)
+            .OnSubmit(NoOpSubmitCallback)
+            .OnNegotiation(_ => ValueTask.CompletedTask)
+            .AddPlugin<MCCPProtocol>()
+                .WithMaxInflatedBytes(64 * 1024));
+
+        await InterpretAndWaitAsync(client, WillMccp2);
+        await InterpretAndWaitAsync(client, StartMccp2);
+        var plugin = client.PluginManager!.GetPlugin<MCCPProtocol>()!;
+
+        // About 340 KiB of ordinary text: a ratio nothing objects to, but over the limit.
+        await InterpretAndWaitAsync(client, Deflate(Text(4000)));
+        await PollUntilAsync(() => !plugin.IsMCCP2Enabled, timeoutMs: 30_000);
+
+        await Assert.That(plugin.IsMCCP2Enabled).IsFalse();
+        await Assert.That(log.Entries(LogLevel.Error).Any(x => x.Contains("past the limit"))).IsTrue();
+
+        await client.DisposeAsync();
+    }
+
+    [Test]
+    public async Task StartingAFreshStreamDoesNotResetTheLimit()
+    {
+        var log = new CapturingLogger(logger);
+        var client = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+            .UseMode(TelnetInterpreter.TelnetMode.Client)
+            .UseLogger(log)
+            .OnSubmit(NoOpSubmitCallback)
+            .OnNegotiation(_ => ValueTask.CompletedTask)
+            .AddPlugin<MCCPProtocol>()
+                .WithMaxInflatedBytes(64 * 1024));
+
+        await InterpretAndWaitAsync(client, WillMccp2);
+        var plugin = client.PluginManager!.GetPlugin<MCCPProtocol>()!;
+
+        // Each stream is about 43 KiB, under the limit alone and over it together.
+        await InterpretAndWaitAsync(client, StartMccp2);
+        await InterpretAndWaitAsync(client, DeflateFinished(Text(500)));
+        await PollUntilAsync(() => !plugin.IsMCCP2Enabled, timeoutMs: 30_000);
+        await Assert.That(log.Entries(LogLevel.Error)).IsEmpty();
+
+        await InterpretAndWaitAsync(client, StartMccp2);
+        await InterpretAndWaitAsync(client, Deflate(Text(500)));
+        await PollUntilAsync(() => log.Entries(LogLevel.Error).Any(), timeoutMs: 30_000);
+
+        await Assert.That(log.Entries(LogLevel.Error).Any(x => x.Contains("past the limit"))).IsTrue();
+        await Assert.That(plugin.IsMCCP2Enabled).IsFalse();
+
+        await client.DisposeAsync();
+    }
+
+    [Test]
+    public async Task TheNewSettingsAreChecked()
+    {
+        await Assert.That(() => new MCCPProtocol().WithMaxInflatedBytes(0)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(() => new MCCPProtocol().WithExpansionRatioFloor(0)).Throws<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public async Task ALowerFloorRefusesABombSooner()
+    {
+        var log = new CapturingLogger(logger);
+        var client = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+            .UseMode(TelnetInterpreter.TelnetMode.Client)
+            .UseLogger(log)
+            .OnSubmit(NoOpSubmitCallback)
+            .OnNegotiation(_ => ValueTask.CompletedTask)
+            .AddPlugin<MCCPProtocol>()
+                .WithExpansionRatioFloor(64 * 1024));
+
+        await InterpretAndWaitAsync(client, WillMccp2);
+        await InterpretAndWaitAsync(client, StartMccp2);
+        var plugin = client.PluginManager!.GetPlugin<MCCPProtocol>()!;
+
+        await InterpretAndWaitAsync(client, Deflate(new byte[4 * 1024 * 1024]));
+        await PollUntilAsync(() => !plugin.IsMCCP2Enabled, timeoutMs: 30_000);
+
+        // The default floor lets a mebibyte through first; this one stops well short of it.
+        var error = log.Entries(LogLevel.Error).Single(x => x.Contains("expand"));
+        var inflated = long.Parse(new string(error.SkipWhile(c => !char.IsDigit(c)).TakeWhile(char.IsDigit).ToArray()));
+        await Assert.That(inflated).IsLessThan(1024 * 1024);
+
+        await client.DisposeAsync();
+    }
 }
