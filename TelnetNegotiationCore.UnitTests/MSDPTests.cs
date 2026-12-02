@@ -218,6 +218,7 @@ public class MSDPTests : BaseTest
 			payload.Add((byte)Trigger.MSDP_VAR);
 			payload.AddRange(Encoding.GetBytes("K"));
 			payload.Add((byte)Trigger.MSDP_VAL);
+			payload.Add((byte)Trigger.MSDP_TABLE_OPEN);
 		}
 
 		await Assert.That(() => Functional.MSDPLibrary.MSDPScan(payload.ToArray(), Encoding))
@@ -239,12 +240,20 @@ public class MSDPTests : BaseTest
 			payload.Add((byte)Trigger.MSDP_VAR);
 			payload.AddRange(Encoding.GetBytes("K"));
 			payload.Add((byte)Trigger.MSDP_VAL);
+			payload.Add((byte)Trigger.MSDP_TABLE_OPEN);
 		}
 
+		payload.Add((byte)Trigger.MSDP_VAR);
+		payload.AddRange(Encoding.GetBytes("K"));
+		payload.Add((byte)Trigger.MSDP_VAL);
 		payload.AddRange(Encoding.GetBytes("DEEP"));
+		for (var i = 0; i < depth; i++)
+		{
+			payload.Add((byte)Trigger.MSDP_TABLE_CLOSE);
+		}
 
 		var expected = "\"DEEP\"";
-		for (var i = 0; i < depth; i++)
+		for (var i = 0; i <= depth; i++)
 		{
 			expected = $$"""{"K":{{expected}}}""";
 		}

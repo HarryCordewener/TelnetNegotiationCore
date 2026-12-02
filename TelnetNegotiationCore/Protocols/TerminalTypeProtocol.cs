@@ -80,6 +80,19 @@ public class TerminalTypeProtocol : TelnetProtocolPluginBase
     /// </remarks>
     public const int MaxTerminalTypeLength = 40;
 
+    /// <summary>
+    /// The most terminal types a server collects from one cycle. Once the list holds this many, the
+    /// next new name ends the cycle instead of being registered and answered with another
+    /// <c>SEND</c>.
+    /// </summary>
+    /// <remarks>
+    /// RFC 1091 leaves ending the cycle to the client, by repeating a name. A client that never
+    /// repeats would otherwise keep the server asking, and growing the list, for as long as it
+    /// liked. MTTS clients report three names, and expanding an <c>MTTS</c> bitvector adds at most
+    /// twelve capability labels, so 16 leaves real clients untouched. telnetlib3 stops at 8.
+    /// </remarks>
+    public const int MaxTerminalTypes = 16;
+
     public TerminalTypeProtocol WithTerminalTypes(params string[] terminalTypes)
     {
         if (terminalTypes == null || terminalTypes.Length == 0)
@@ -309,13 +322,27 @@ public class TerminalTypeProtocol : TelnetProtocolPluginBase
     internal async ValueTask CompleteTerminalTypeFromBytesAsync(byte[] bytes, IProtocolContext context)
     {
         var TType = Encoding.ASCII.GetString(bytes);
+        var isEmpty = TType.Length == 0;
+        var isFull = _terminalTypes.Count >= MaxTerminalTypes;
+        if (isEmpty || isFull)
+        {
+            context.Logger.LogDebug("Connection: {ConnectionState}: {TerminalType}",
+                isEmpty
+                    ? "Empty Terminal Type report. Ending the cycle"
+                    : "Terminal Type list is full. Ending the cycle without registering", TType);
+        }
+
         // RFC 1091 terminal names are case-insensitive; retain the first spelling we received.
-        if (_terminalTypes.Contains(TType, StringComparer.OrdinalIgnoreCase))
+        // An empty report names nothing, and a full list stops growing; both end the cycle as a
+        // repeat would, rather than asking again.
+        if (isEmpty || isFull || _terminalTypes.Contains(TType, StringComparer.OrdinalIgnoreCase))
         {
             // A repeat ends enumeration; it does not move the peer back to the first mode.
-            if (!TType.StartsWith("MTTS ", StringComparison.OrdinalIgnoreCase))
+            // An empty report, or a new name that did not fit, selects nothing.
+            var repeated = _terminalTypes.FindIndex(x => string.Equals(x, TType, StringComparison.OrdinalIgnoreCase));
+            if (repeated >= 0 && !TType.StartsWith("MTTS ", StringComparison.OrdinalIgnoreCase))
             {
-                _currentTerminalType = _terminalTypes.FindIndex(x => string.Equals(x, TType, StringComparison.OrdinalIgnoreCase));
+                _currentTerminalType = repeated;
             }
             var selectedType = _currentTerminalType == -1 ? null : CurrentTerminalType;
 
