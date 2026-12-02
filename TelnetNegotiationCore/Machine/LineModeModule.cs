@@ -75,6 +75,23 @@ public static class LineModeModule
     [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(Slc)]
     public static void ReadingSlc(ref LineModeValue to) => to.Kind = Slc;
 
+    /// <summary>
+    /// <c>DO</c>, <c>DONT</c>, <c>WILL</c> or <c>WONT</c> inside the subnegotiation: RFC 1184 negotiates
+    /// FORWARDMASK this way (<c>IAC SB LINEMODE DO FORWARDMASK IAC SE</c>). The verb is the kind and the
+    /// option it names is the data.
+    /// </summary>
+    [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(253)]
+    public static void ReadingDo(ref LineModeValue to) => to.Kind = 253;
+
+    [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(254)]
+    public static void ReadingDont(ref LineModeValue to) => to.Kind = 254;
+
+    [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(251)]
+    public static void ReadingWill(ref LineModeValue to) => to.Kind = 251;
+
+    [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(252)]
+    public static void ReadingWont(ref LineModeValue to) => to.Kind = 252;
+
     [Transition(From = typeof(LineModeValue)), OnAny, Run]
     public static void Capture(ref LineModeValue self, System.ReadOnlySpan<byte> run)
     {

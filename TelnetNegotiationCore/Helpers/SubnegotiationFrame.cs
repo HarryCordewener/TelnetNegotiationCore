@@ -73,4 +73,23 @@ internal static class SubnegotiationFrame
 	/// </remarks>
 	internal static byte[] Build(byte option, byte command, byte payload)
 		=> Build(option, command, new[] { payload });
+
+	/// <summary>
+	/// <c>IAC SB option &lt;escaped payload&gt; IAC SE</c>, for an option whose payload has no
+	/// sub-command byte of its own (SNDLOC, ZMP, ATCP, AARDWOLF).
+	/// </summary>
+	internal static byte[] Build(byte option, ReadOnlySpan<byte> payload)
+	{
+		var escaped = SubnegotiationEscaping.Escaped(payload);
+
+		var frame = new byte[3 + escaped.Length + 2];
+		frame[0] = IAC;
+		frame[1] = SB;
+		frame[2] = option;
+		escaped.AsSpan().CopyTo(frame.AsSpan(3));
+		frame[frame.Length - 2] = IAC;
+		frame[frame.Length - 1] = SE;
+
+		return frame;
+	}
 }

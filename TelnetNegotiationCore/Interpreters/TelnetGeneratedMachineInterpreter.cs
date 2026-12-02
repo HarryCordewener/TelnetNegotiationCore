@@ -20,6 +20,9 @@ public partial class TelnetInterpreter
 {
     private TelnetCoreMachine? _generatedMachine;
 
+    /// <summary>STATUS, when registered: it keeps a ledger of every verb sent and received.</summary>
+    private Protocols.StatusProtocol? _statusLedger;
+
     /// <summary>Option bytes whose negotiation acceptance is wired to their real protocol logic so far.</summary>
     private static readonly Dictionary<byte, Type> s_wiredOptions = new()
     {
@@ -44,11 +47,21 @@ public partial class TelnetInterpreter
         [34] = typeof(Protocols.LineModeProtocol),
         [37] = typeof(Protocols.AuthenticationProtocol),
         [38] = typeof(Protocols.EncryptionProtocol),
+        [0] = typeof(Protocols.TransmitBinaryProtocol),
+        [5] = typeof(Protocols.StatusProtocol),
+        [6] = typeof(Protocols.TimingMarkProtocol),
+        [18] = typeof(Protocols.LogoutProtocol),
+        [23] = typeof(Protocols.SendLocationProtocol),
+        [44] = typeof(Protocols.ComPortProtocol),
+        [93] = typeof(Protocols.ZMPProtocol),
+        [102] = typeof(Protocols.AardwolfProtocol),
+        [200] = typeof(Protocols.ATCPProtocol),
     };
 
     /// <summary>Builds and starts the generated machine. Called once, after plugins have configured themselves.</summary>
     internal async ValueTask StartGeneratedMachineAsync()
     {
+        _statusLedger = PluginManager?.GetPlugin<Protocols.StatusProtocol>();
         _generatedMachine = new TelnetCoreMachine(new GeneratedContext(this), new TelnetMachineConfig(CarriageReturnMode))
         {
             TransitionFailed = LogTransitionFailure,
@@ -160,6 +173,7 @@ public partial class TelnetInterpreter
 
         public override async ValueTask NegotiateAsync(byte verb, byte option)
         {
+            owner._statusLedger?.NoteReceived(verb, option);
             if (s_wiredOptions.TryGetValue(option, out var type) && owner.PluginManager?.IsPluginEnabled(type) == true)
             {
                 switch (owner.PluginManager.GetPlugin(type))
@@ -224,6 +238,9 @@ public partial class TelnetInterpreter
                     case Protocols.EncryptionProtocol encryption:
                         await encryption.OnPeerNegotiatedAsync(verb, Context());
                         return;
+                    case Protocols.IOptionNegotiationHandler handler:
+                        await handler.OnPeerNegotiatedAsync(verb, option, Context());
+                        return;
                 }
             }
 
@@ -255,6 +272,13 @@ public partial class TelnetInterpreter
         // into the shared SubNegotiating/EndSubNegotiation discard states rather than wedging the
         // connection. Nothing to do in either case.
         public override ValueTask SubNegotiatedAsync(byte option, ReadOnlyMemory<byte> payload) => default;
+
+        public override ValueTask RawSubNegotiatedAsync(byte option, byte[] payload) =>
+            s_wiredOptions.TryGetValue(option, out var type)
+                && owner.PluginManager?.IsPluginEnabled(type) == true
+                && owner.PluginManager.GetPlugin(type) is Protocols.IRawSubnegotiationHandler handler
+                ? handler.OnSubnegotiationAsync(option, payload, Context())
+                : default;
 
         // Same discriminator-byte restoration AuthenticationSendAsync/AuthenticationIsAsync need --
         // ENCRYPT shares AUTHENTICATION's exact Stateless capture shape (RFC 2946 mirrors RFC 2941's).

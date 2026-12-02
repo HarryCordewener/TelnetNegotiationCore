@@ -280,6 +280,14 @@ public class RecordingTelnetContext : TelnetCoreContext
         return default;
     }
 
+    public List<(byte Option, byte[] Payload)> RawSubnegotiations { get; } = [];
+
+    public override ValueTask RawSubNegotiatedAsync(byte option, byte[] payload)
+    {
+        RawSubnegotiations.Add((option, payload));
+        return default;
+    }
+
     public override ValueTask XDisplayLocationAsync(byte[] text)
     {
         XDisplayLocationReports.Add(text);

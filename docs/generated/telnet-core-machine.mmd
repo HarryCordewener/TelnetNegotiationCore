@@ -41,6 +41,7 @@ stateDiagram-v2
             state Naws
             state NewEnviron
             state NewEnvironField
+            state RawSubnegotiationPayload
             state ReadingOption
             state SubNegotiating
             state TerminalType
@@ -213,6 +214,10 @@ stateDiagram-v2
     LineMode --> LineModeValue : 1
     LineMode --> LineModeValue : 2
     LineMode --> LineModeValue : 3
+    LineMode --> LineModeValue : 253
+    LineMode --> LineModeValue : 254
+    LineMode --> LineModeValue : 251
+    LineMode --> LineModeValue : 252
     LineModeValue --> LineModeValue : any run
     LineModeValue --> LineModeValue : 255
     AuthenticationEnding --> Idle : 240
@@ -243,3 +248,12 @@ stateDiagram-v2
     Encryption --> EncryptionEnd : 4
     EncryptionEnd --> EncryptionEnd : 255
     EncryptionEnd --> EncryptionEnd : any
+    RawSubnegotiationPayload --> Idle : 240
+    ReadingOption --> RawSubnegotiationPayload : 5
+    ReadingOption --> RawSubnegotiationPayload : 23
+    ReadingOption --> RawSubnegotiationPayload : 44
+    ReadingOption --> RawSubnegotiationPayload : 93
+    ReadingOption --> RawSubnegotiationPayload : 102
+    ReadingOption --> RawSubnegotiationPayload : 200
+    RawSubnegotiationPayload --> RawSubnegotiationPayload : any run
+    RawSubnegotiationPayload --> RawSubnegotiationPayload : 255

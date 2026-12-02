@@ -47,6 +47,7 @@ digraph TelnetCoreMachine {
             Naws;
             NewEnviron;
             NewEnvironField;
+            RawSubnegotiationPayload;
             ReadingOption;
             SubNegotiating;
             TerminalType;
@@ -215,6 +216,10 @@ digraph TelnetCoreMachine {
     LineMode -> LineModeValue [label="1"];
     LineMode -> LineModeValue [label="2"];
     LineMode -> LineModeValue [label="3"];
+    LineMode -> LineModeValue [label="253"];
+    LineMode -> LineModeValue [label="254"];
+    LineMode -> LineModeValue [label="251"];
+    LineMode -> LineModeValue [label="252"];
     LineModeValue -> LineModeValue [label="any run"];
     LineModeValue -> LineModeValue [label="255"];
     AuthenticationEnding -> Idle [label="240"];
@@ -245,4 +250,13 @@ digraph TelnetCoreMachine {
     Encryption -> EncryptionEnd [label="4"];
     EncryptionEnd -> EncryptionEnd [label="255"];
     EncryptionEnd -> EncryptionEnd [label="any"];
+    RawSubnegotiationPayload -> Idle [label="240"];
+    ReadingOption -> RawSubnegotiationPayload [label="5"];
+    ReadingOption -> RawSubnegotiationPayload [label="23"];
+    ReadingOption -> RawSubnegotiationPayload [label="44"];
+    ReadingOption -> RawSubnegotiationPayload [label="93"];
+    ReadingOption -> RawSubnegotiationPayload [label="102"];
+    ReadingOption -> RawSubnegotiationPayload [label="200"];
+    RawSubnegotiationPayload -> RawSubnegotiationPayload [label="any run"];
+    RawSubnegotiationPayload -> RawSubnegotiationPayload [label="255"];
 }

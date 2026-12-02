@@ -21,7 +21,7 @@ public class LineModeTests : BaseTest
         // Arrange - Local callbacks
         ValueTask CaptureNegotiation(ReadOnlyMemory<byte> data)
         {
-            negotiationOutput = data.ToArray();
+            negotiationOutput ??= data.ToArray(); // the WILL; the SLC table follows it
             return ValueTask.CompletedTask;
         }
 

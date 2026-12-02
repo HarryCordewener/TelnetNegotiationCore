@@ -939,6 +939,7 @@ public partial class TelnetInterpreter : IAsyncDisposable
 
             // Only once it went out: an offer whose write failed was never made.
             NoteOffers(data.Span);
+            _statusLedger?.NoteSent(data.Span);
         }
         finally
         {
