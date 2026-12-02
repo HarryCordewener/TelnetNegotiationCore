@@ -171,7 +171,32 @@ public partial class TelnetInterpreter
 
         public override ValueTask SubmitAsync() => owner.WriteToOutput();
 
-        public override async ValueTask NegotiateAsync(byte verb, byte option)
+        public override ValueTask NegotiateAsync(byte verb, byte option)
+        {
+            if (owner.StormGuard is not { } guard || !guard.NoteInbound(out var stormBegan))
+            {
+                return DispatchNegotiationAsync(verb, option);
+            }
+
+            if (stormBegan)
+            {
+                owner._logger.LogWarning(
+                    "Connection: more than {Threshold} negotiation commands in one window. Not answering negotiation until it ends.",
+                    guard.Threshold);
+            }
+
+            return DispatchInStormAsync(verb, option);
+        }
+
+        private async ValueTask DispatchInStormAsync(byte verb, byte option)
+        {
+            // Set inside this async method, so it flows into everything the dispatch awaits and is gone
+            // again when it returns.
+            owner._answeringInStorm.Value = true;
+            await DispatchNegotiationAsync(verb, option);
+        }
+
+        private async ValueTask DispatchNegotiationAsync(byte verb, byte option)
         {
             owner._statusLedger?.NoteReceived(verb, option);
             if (s_wiredOptions.TryGetValue(option, out var type) && owner.PluginManager?.IsPluginEnabled(type) == true)
@@ -674,6 +699,9 @@ public partial class TelnetInterpreter
 
             return default;
         }
+
+        public override ValueTask AreYouThereAsync() =>
+            owner.CallbackOnAreYouThereAsync is { } answer ? answer(owner) : default;
 
         public override ValueTask EorAsync()
         {

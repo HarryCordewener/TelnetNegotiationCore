@@ -1097,6 +1097,36 @@ public static class PluginConfigurationExtensions
     }
 
     /// <summary>
+    /// Sets how much a peer's MCCP stream may inflate before the expansion ratio is judged, in a fluent manner.
+    /// See <see cref="MCCPProtocol.WithExpansionRatioFloor"/>.
+    /// </summary>
+    /// <param name="context">The plugin configuration context</param>
+    /// <param name="bytes">Inflated bytes before the ratio applies (default one mebibyte)</param>
+    /// <returns>The plugin configuration context for continued chaining</returns>
+    public static PluginConfigurationContext<MCCPProtocol> WithExpansionRatioFloor(
+        this PluginConfigurationContext<MCCPProtocol> context,
+        long bytes)
+    {
+        context.Plugin.WithExpansionRatioFloor(bytes);
+        return context;
+    }
+
+    /// <summary>
+    /// Sets the most this side will inflate from the peer over the connection, in a fluent manner.
+    /// See <see cref="MCCPProtocol.WithMaxInflatedBytes"/>.
+    /// </summary>
+    /// <param name="context">The plugin configuration context</param>
+    /// <param name="bytes">The total, in bytes (default no limit)</param>
+    /// <returns>The plugin configuration context for continued chaining</returns>
+    public static PluginConfigurationContext<MCCPProtocol> WithMaxInflatedBytes(
+        this PluginConfigurationContext<MCCPProtocol> context,
+        long bytes)
+    {
+        context.Plugin.WithMaxInflatedBytes(bytes);
+        return context;
+    }
+
+    /// <summary>
     /// Sets how hard this side compresses what it sends, in a fluent manner.
     /// See <see cref="MCCPProtocol.WithCompressionLevel"/>.
     /// </summary>

@@ -20,6 +20,8 @@ if something is missing here it is a bug in this page.
 | `.WithClientIdentity(ClientIdentity)` / `.WithClientIdentity(name, version)` | Who this application is — feeds TTYPE and NEW-ENVIRON together. See [Saying who your application is](../guides/client-identity.md). |
 | `.WithMaxBufferSize(int)` | Longest line of ordinary input the interpreter will assemble. Default 5 MiB; a longer line is dropped whole, not truncated. See [Limits](../concepts/limits.md). |
 | `.WithKeepAlive()` / `.WithKeepAlive(interval)` / `.WithKeepAlive(interval, payload)` | `IAC NOP` after a window of outbound silence. Off by default. See [Keep-alive](../guides/keep-alive.md). |
+| `.WithNegotiationStormGuard()` / `.WithNegotiationStormGuard(threshold, window)` | Past `threshold` (default 100) `WILL`/`WONT`/`DO`/`DONT` from the peer in one `window` (default 1 s), stop sending negotiation answers until the window ends. Off by default. See [Limits](../concepts/limits.md#negotiation-floods). |
+| `.AnswerAreYouThere()` / `.AnswerAreYouThere(reply)` / `.OnAreYouThere(telnet => …)` | Answer `IAC AYT` (RFC 854) with a line (`[Yes]` by default) or a callback. Off by default: an AYT is read and dropped. |
 | `.UsePipe(IDuplexPipe)` / `.UseStream(Stream)` | Wire `OnNegotiation` to a transport and leave the read loop to you. See [Managing the read loop yourself](../guides/connection-management.md). |
 | `.AddPlugin<T>()` | Register a protocol plugin and open its configuration chain. |
 | `.AddPlugin(ITelnetProtocolPlugin)` | Register an instance you constructed yourself. |
@@ -50,7 +52,7 @@ Grouped by the plugin they configure.
 | `MSPProtocol` | `.OnMSPEnabled(() => …)`, `.OnMSPDisabled(() => …)` — see [MSP](../protocols/msp.md) |
 | `MXPProtocol` | `.OnMXPEnabled(() => …)` — see [MXP](../protocols/mxp.md) |
 | `EchoProtocol` | `.OnEchoStateChanged(echoing => …)`, `.UseDefaultEchoHandler()`, `.WithEchoHandler((b, encoding) => …)` — see [ECHO](../protocols/echo.md) |
-| `MCCPProtocol` | `.OnCompressionEnabled((version, enabled) => …)` — see [MCCP](../protocols/mccp.md) |
+| `MCCPProtocol` | `.OnCompressionEnabled((version, enabled) => …)`, `.WithMaxExpansionRatio(n)`, `.WithExpansionRatioFloor(bytes)`, `.WithMaxInflatedBytes(bytes)` — see [MCCP](../protocols/mccp.md) |
 | `EnvironProtocol` | `.OnEnvironmentVariables(envVars => …)`, `.WithClientEnvironmentVariables(IDictionary<string,string>)` — see [ENVIRON](../protocols/environ.md) |
 | `NewEnvironProtocol` | `.OnEnvironmentVariables((envVars, userVars) => …)`, `.WithClientEnvironmentVariables(IDictionary<string,string>)` — see [NEW-ENVIRON](../protocols/new-environ.md) |
 | `TerminalSpeedProtocol` | `.OnTerminalSpeed((transmit, receive) => …)`, `.WithClientTerminalSpeed(transmit, receive)` — see [Terminal speed](../protocols/terminal-speed.md) |

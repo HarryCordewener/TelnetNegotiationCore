@@ -97,6 +97,7 @@ digraph TelnetCoreMachine {
     StartNegotiation -> ReadingCharacters [label="255"];
     StartNegotiation -> GoAhead [label="249"];
     StartNegotiation -> Idle [label="239"];
+    StartNegotiation -> Idle [label="246"];
     Willing -> Idle [label="any"];
     Refusing -> Idle [label="any"];
     Do -> Idle [label="any"];

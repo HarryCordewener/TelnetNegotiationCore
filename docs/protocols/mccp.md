@@ -82,6 +82,22 @@ The default leaves an order of magnitude over anything a real server sends — M
 75–90% reduction, which is 4:1 to 10:1 — and zlib's 32 KiB window means a sustained ratio far above
 that takes input built for the purpose.
 
+Two more settings, both about inflated bytes:
+
+```csharp
+.AddPlugin<MCCPProtocol>()
+    .WithExpansionRatioFloor(64 * 1024)      // default: 1 MiB before the ratio is judged
+    .WithMaxInflatedBytes(16 * 1024 * 1024)  // default: no limit
+```
+
+The floor is how much a stream may inflate before the ratio applies. A lower one stops a bomb after
+less work, at the risk of refusing a small stream that happens to compress very well.
+
+`WithMaxInflatedBytes` is a total for the whole connection in that direction, across every stream the
+peer starts, so ending a stream and starting another does not reset it. A MUD's output over a long
+session is large and legitimate, so this suits a server receiving MCCP3 more than a client. Going past
+it is handled as the ratio is.
+
 ## Failure handling
 A deflate stream that goes wrong cannot be resynchronized, so if the peer's compressed stream turns out not to be valid zlib the inflater stops for good: the error is logged, `IsMCCP2Enabled` / `IsMCCP3Enabled` goes back to `false`, and nothing further is delivered from that direction rather than garbage being delivered.
 

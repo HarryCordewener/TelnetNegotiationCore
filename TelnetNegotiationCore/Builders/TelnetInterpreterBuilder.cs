@@ -31,6 +31,8 @@ public class TelnetInterpreterBuilder
     private CarriageReturnMode? _carriageReturnMode;
     private TimeSpan? _keepAliveInterval;
     private Func<TelnetInterpreter, CancellationToken, ValueTask>? _keepAliveAsync;
+    private Func<TelnetInterpreter, ValueTask>? _onAreYouThere;
+    private (int Threshold, TimeSpan Window)? _stormGuard;
     private readonly List<ITelnetProtocolPlugin> _plugins = new();
     private ProtocolPluginManager? _pluginManager;
     private Models.ClientIdentity? _clientIdentity;
@@ -388,6 +390,81 @@ public class TelnetInterpreterBuilder
     }
 
     /// <summary>
+    /// Calls <paramref name="callback"/> when the peer sends <c>IAC AYT</c> (RFC 854, Are You There). Without
+    /// this, or <see cref="AnswerAreYouThere"/>, an AYT is read and nothing is sent back.
+    /// </summary>
+    /// <remarks>
+    /// RFC 854 asks for "visible evidence" that the system is still up and leaves its form to the
+    /// implementation. The callback runs on the processing loop, as a submit callback does, so it should not
+    /// block.
+    /// </remarks>
+    /// <param name="callback">What to do. Receives the interpreter, to send with.</param>
+    /// <returns>This builder for chaining</returns>
+    public TelnetInterpreterBuilder OnAreYouThere(Func<TelnetInterpreter, ValueTask> callback)
+    {
+        _onAreYouThere = callback ?? throw new ArgumentNullException(nameof(callback));
+        return this;
+    }
+
+    /// <summary>
+    /// Answers <c>IAC AYT</c> with <paramref name="reply"/> as a line, in the connection's current encoding.
+    /// Off unless this or <see cref="OnAreYouThere"/> is called.
+    /// </summary>
+    /// <remarks>
+    /// The reply goes out through <see cref="TelnetInterpreter.SendAsync"/>, so IAC bytes in it are escaped
+    /// and CR LF is appended. <c>[Yes]</c> is what BSD telnetd sends.
+    /// </remarks>
+    /// <param name="reply">The text to send. Defaults to <c>[Yes]</c>.</param>
+    /// <returns>This builder for chaining</returns>
+    public TelnetInterpreterBuilder AnswerAreYouThere(string reply = "[Yes]")
+    {
+        if (reply is null) throw new ArgumentNullException(nameof(reply));
+        return OnAreYouThere(interpreter => interpreter.SendAsync(interpreter.CurrentEncoding.GetBytes(reply)));
+    }
+
+    /// <summary>
+    /// Stops answering the peer's option negotiation while it floods it. Off unless this is called.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// RFC 1143 answers every refused request, and an option this side does not know is refused every time it is
+    /// asked for. So without a guard a peer can make this side write three bytes for every three it sends, for
+    /// as long as it likes.
+    /// </para>
+    /// <para>
+    /// With the guard, the peer's <c>WILL</c>, <c>WONT</c>, <c>DO</c> and <c>DONT</c> are counted in fixed
+    /// windows. Once a window holds more than <paramref name="threshold"/>, the rest of that window's commands
+    /// are still read and acted on, but the three-byte answers they would produce (agreement, refusal or
+    /// acknowledgement) are not sent, and a warning is logged once. Subnegotiation is not affected. Answers
+    /// resume with the next window. <see cref="TelnetInterpreter.SuppressedNegotiationAnswers"/> counts what was
+    /// held back.
+    /// </para>
+    /// <para>
+    /// A held-back answer can leave the two sides disagreeing about an option, which is the price of not
+    /// echoing a flood. Real peers send a few dozen commands when a connection opens, so the default threshold
+    /// is far above anything they reach.
+    /// </para>
+    /// </remarks>
+    /// <param name="threshold">Commands allowed in one window. Defaults to 100.</param>
+    /// <param name="window">How long a window lasts. Defaults to one second.</param>
+    /// <returns>This builder for chaining</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="threshold"/> is less than 1, or <paramref name="window"/> is not positive.
+    /// </exception>
+    public TelnetInterpreterBuilder WithNegotiationStormGuard(int threshold = 100, TimeSpan? window = null)
+    {
+        if (threshold < 1)
+            throw new ArgumentOutOfRangeException(nameof(threshold), threshold, "The threshold must be at least 1.");
+
+        var resolved = window ?? TimeSpan.FromSeconds(1);
+        if (resolved <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(window), resolved, "The window must be positive.");
+
+        _stormGuard = (threshold, resolved);
+        return this;
+    }
+
+    /// <summary>
     /// Configures the interpreter to use an <see cref="IDuplexPipe"/> for network I/O,
     /// automatically wiring up the negotiation write callback to the pipe's output.
     /// After calling <see cref="BuildAsync"/>, use <see cref="ReadFromPipeAsync"/> to start
@@ -706,6 +783,10 @@ public class TelnetInterpreterBuilder
             PluginManager = _pluginManager,
             KeepAliveInterval = _keepAliveInterval,
             KeepAliveAsync = _keepAliveAsync,
+            CallbackOnAreYouThereAsync = _onAreYouThere,
+            StormGuard = _stormGuard is { } storm
+                ? new Helpers.NegotiationStormGuard(storm.Threshold, storm.Window)
+                : null,
             MaxBufferSize = _maxBufferSize ?? TelnetInterpreter.DefaultMaxBufferSize,
             CarriageReturnMode = _carriageReturnMode ?? TelnetInterpreter.DefaultCarriageReturnMode
         };

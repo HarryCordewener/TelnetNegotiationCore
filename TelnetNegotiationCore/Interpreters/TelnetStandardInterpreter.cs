@@ -388,6 +388,35 @@ public partial class TelnetInterpreter : IAsyncDisposable
     /// </summary>
     public Func<byte, Encoding, ValueTask>? CallbackOnByteAsync { get; init; }
 
+    /// <summary>
+    /// Called when the peer sends <c>IAC AYT</c> (RFC 854, Are You There). Null, the default, answers nothing.
+    /// </summary>
+    /// <remarks>
+    /// RFC 854 asks for "visible evidence" that the system is up. Set it through
+    /// <see cref="Builders.TelnetInterpreterBuilder.OnAreYouThere"/> or
+    /// <see cref="Builders.TelnetInterpreterBuilder.AnswerAreYouThere"/>.
+    /// </remarks>
+    public Func<TelnetInterpreter, ValueTask>? CallbackOnAreYouThereAsync { get; init; }
+
+    /// <summary>
+    /// Stops refusals going out when the peer floods negotiation. Null, the default, answers every one.
+    /// See <see cref="Builders.TelnetInterpreterBuilder.WithNegotiationStormGuard"/>.
+    /// </summary>
+    internal Helpers.NegotiationStormGuard? StormGuard { get; init; }
+
+    /// <summary>
+    /// True inside the handling of a negotiation command that arrived past the storm threshold, so that
+    /// <see cref="WriteToNetworkAsync"/> drops the answer that handling produces and nothing else. Async-local
+    /// because the application may write on another flow while the command is being handled.
+    /// </summary>
+    private readonly AsyncLocal<bool> _answeringInStorm = new();
+
+    /// <summary>
+    /// How many negotiation answers the storm guard has held back. Always 0 without
+    /// <see cref="Builders.TelnetInterpreterBuilder.WithNegotiationStormGuard"/>.
+    /// </summary>
+    public long SuppressedNegotiationAnswers => StormGuard?.Suppressed ?? 0;
+
     // Separate from the legacy post-filter callback, which the ECHO plugin owns.
     private Func<byte, Encoding, ValueTask>? InputByteObserver { get; set; }
     private Action? _inputByteObserverBoundary;
@@ -930,6 +959,12 @@ public partial class TelnetInterpreter : IAsyncDisposable
     public async ValueTask WriteToNetworkAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
         if (CallbackNegotiationAsync is null) return;
+
+        if (_answeringInStorm.Value && Helpers.NegotiationStormGuard.IsNegotiationAnswer(data.Span))
+        {
+            StormGuard!.NoteSuppressed();
+            return;
+        }
 
         await _writeLock.WaitAsync(cancellationToken);
         try

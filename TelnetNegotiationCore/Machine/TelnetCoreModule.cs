@@ -36,6 +36,12 @@ public abstract partial class TelnetCoreContext
     public abstract ValueTask EorAsync();
 
     /// <summary>
+    /// A bare IAC AYT arrived. RFC 854 asks for "visible evidence" that the system is still up; what that
+    /// evidence is, and whether to give it at all, is the application's call. Does nothing unless overridden.
+    /// </summary>
+    public virtual ValueTask AreYouThereAsync() => default;
+
+    /// <summary>
     /// What to do with a carriage return that is not part of a <c>CR LF</c> pair.
     /// </summary>
     /// <remarks>
@@ -314,6 +320,21 @@ public static class TelnetCoreModule
         }
 
         public static ValueTask CompletedAsync(TelnetCoreContext context) => context.EorAsync();
+    }
+
+    private const byte AYT = 246;
+
+    /// <summary>
+    /// RFC 854's Are You There. Its own transition rather than the catch-all below, so the context can answer it.
+    /// </summary>
+    [Transition(From = typeof(StartNegotiation), To = typeof(Idle)), On(AYT)]
+    public static class AskingAreYouThere
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context) => context.AreYouThereAsync();
     }
 
     /// <summary>A command nothing claims. The byte is dropped and parsing carries on from the next one.</summary>

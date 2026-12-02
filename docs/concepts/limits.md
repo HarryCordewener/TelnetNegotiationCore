@@ -51,6 +51,23 @@ So the inflater has a ceiling of its own:
 | | |
 | --- | --- |
 | Default | **200:1** cumulative output to input, `.WithMaxExpansionRatio(n)` to change it |
-| Not judged below | 1 MiB of output, so a short stream is never condemned by a ratio taken from a handful of bytes |
+| Not judged below | 1 MiB of output, so a short stream is never condemned by a ratio taken from a handful of bytes. `.WithExpansionRatioFloor(bytes)` lowers it, to stop a bomb after less work |
+| Absolute total | None by default. `.WithMaxInflatedBytes(bytes)` caps what one direction may inflate over the whole connection, across every stream the peer starts. Mostly for a server receiving MCCP3, where player input is small |
 | At the ceiling | `Error` log naming the bytes and the ratio; the inflater stops for good, `IsMCCP2Enabled` / `IsMCCP3Enabled` go back to `false`, and nothing further is delivered from that direction — exactly what an invalid deflate stream already does |
 | Not affected | Real streams. MCCP's own claim is a 75–90% reduction, which is 4:1 to 10:1; zlib's window is 32 KiB, so a sustained ratio far above that needs input built to produce it rather than content that happens to repeat |
+
+## Negotiation floods
+
+RFC 1143 answers a refused request every time it is made, and an option this side does not know is
+refused every time it is asked for. A peer that sends `IAC DO 137` over and over gets `IAC WONT 137`
+back for each one: three bytes out for every three in, for as long as it likes.
+
+`.WithNegotiationStormGuard()` bounds that. It is off by default.
+
+| | |
+| --- | --- |
+| Counts | The peer's `WILL`, `WONT`, `DO` and `DONT`, in fixed windows |
+| Default | More than **100** in **1 second**; `.WithNegotiationStormGuard(threshold, window)` to change it |
+| Past it | The commands are still read and acted on, but the three-byte answers they produce (agreement, refusal or acknowledgement) are not sent. One `Warning` is logged per window. Subnegotiation and ordinary output are unaffected |
+| After it | Answers resume with the next window. `TelnetInterpreter.SuppressedNegotiationAnswers` counts what was held back |
+| Cost | A held-back answer can leave the two sides disagreeing about an option. Real peers send a few dozen commands when a connection opens, far below the default |
