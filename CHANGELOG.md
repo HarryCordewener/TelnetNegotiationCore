@@ -74,8 +74,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - **TTYPE cycle has a bound** (server). A client that never repeated a name kept the server sending `SEND` and the
-  list growing for as long as it liked. `TerminalTypeProtocol.MaxTerminalTypes` (16) ends the cycle; the next new
-  name is not registered. An empty `IS` report is no longer stored as a terminal type and ends the cycle too.
+  list growing for as long as it liked. `TerminalTypeProtocol.MaxTerminalTypes` (default 16, set with
+  `WithMaxTerminalTypes`) ends the cycle; the next new name is not registered. An empty `IS` report is no longer stored as a terminal type and ends the cycle too.
 - **MSDP empty values.** `MSDP_VAL` directly before the next `MSDP_VAR`, another `MSDP_VAL`, a close or the end of
   the message now decodes as `""`. Before, the next variable was read into the empty one (`{"A":{"B":"x"}}`), a
   trailing empty value came out as `{}`, and an empty array element took the array's close, so the variable after

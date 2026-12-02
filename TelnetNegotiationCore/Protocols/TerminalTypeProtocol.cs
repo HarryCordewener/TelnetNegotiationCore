@@ -80,18 +80,40 @@ public class TerminalTypeProtocol : TelnetProtocolPluginBase
     /// </remarks>
     public const int MaxTerminalTypeLength = 40;
 
+    /// <summary>The default for <see cref="MaxTerminalTypes"/>.</summary>
+    public const int DefaultMaxTerminalTypes = 16;
+
+    private int _maxTerminalTypes = DefaultMaxTerminalTypes;
+
     /// <summary>
     /// The most terminal types a server collects from one cycle. Once the list holds this many, the
     /// next new name ends the cycle instead of being registered and answered with another
     /// <c>SEND</c>.
     /// </summary>
     /// <remarks>
-    /// RFC 1091 leaves ending the cycle to the client, by repeating a name. A client that never
-    /// repeats would otherwise keep the server asking, and growing the list, for as long as it
-    /// liked. MTTS clients report three names, and expanding an <c>MTTS</c> bitvector adds at most
-    /// twelve capability labels, so 16 leaves real clients untouched. telnetlib3 stops at 8.
+    /// Not an RFC limit. RFC 1091 leaves ending the cycle to the client, by repeating a name, so a
+    /// client that never repeats would otherwise keep the server asking, and growing the list, for
+    /// as long as it liked. MTTS clients report three names, and expanding an <c>MTTS</c> bitvector
+    /// adds at most twelve capability labels, so the default of 16 leaves real clients untouched.
+    /// telnetlib3 stops at 8. This bounds how many names are collected, not how long each one is.
     /// </remarks>
-    public const int MaxTerminalTypes = 16;
+    /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+    public int MaxTerminalTypes
+    {
+        get => _maxTerminalTypes;
+        set => _maxTerminalTypes = value >= 1
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, "At least one terminal type must be collected.");
+    }
+
+    /// <summary>Sets <see cref="MaxTerminalTypes"/>.</summary>
+    /// <param name="maxTerminalTypes">The most terminal types to collect from one cycle</param>
+    /// <returns>This instance for fluent chaining</returns>
+    public TerminalTypeProtocol WithMaxTerminalTypes(int maxTerminalTypes)
+    {
+        MaxTerminalTypes = maxTerminalTypes;
+        return this;
+    }
 
     public TerminalTypeProtocol WithTerminalTypes(params string[] terminalTypes)
     {

@@ -320,10 +320,24 @@ public class Telnetlib3ParityTests : BaseTest
 			requests++;
 		}
 
-		await Assert.That(requests).IsLessThanOrEqualTo(TerminalTypeProtocol.MaxTerminalTypes)
+		await Assert.That(requests).IsLessThanOrEqualTo(plugin.MaxTerminalTypes)
 			.Because("the request loop has to end");
-		await Assert.That(plugin.TerminalTypes.Count).IsEqualTo(TerminalTypeProtocol.MaxTerminalTypes);
-		await Assert.That(plugin.CurrentTerminalType).IsEqualTo($"TERM{TerminalTypeProtocol.MaxTerminalTypes - 1}");
+		await Assert.That(plugin.TerminalTypes.Count).IsEqualTo(plugin.MaxTerminalTypes);
+		await Assert.That(plugin.CurrentTerminalType).IsEqualTo($"TERM{plugin.MaxTerminalTypes - 1}");
+	}
+
+	/// <summary>The cap is the application's to raise for a client with a longer list.</summary>
+	[Test]
+	public async Task TheTerminalTypeCapIsConfigurable()
+	{
+		var plugin = new TerminalTypeProtocol().WithMaxTerminalTypes(40);
+		await using var h = await Harness.StartAsync(TelnetInterpreter.TelnetMode.Server, b => b.AddPlugin(plugin));
+
+		await h.SendAsync(IAC, WILL, TTYPE);
+		for (var n = 0; n < 50; n++) await h.SendAsync(TtypeIs($"TERM{n}"));
+
+		await Assert.That(plugin.TerminalTypes.Count).IsEqualTo(40);
+		await Assert.That(() => new TerminalTypeProtocol().WithMaxTerminalTypes(0)).Throws<ArgumentOutOfRangeException>();
 	}
 
 	// ---------------------------------------------------------------------------------------------
