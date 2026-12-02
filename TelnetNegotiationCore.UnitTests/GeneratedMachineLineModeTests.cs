@@ -16,7 +16,7 @@ public class GeneratedMachineLineModeTests : BaseTest
     public async Task ClientRespondsWithWillOnServerDo()
     {
         byte[] negotiationOutput = null;
-        ValueTask CaptureNegotiation(System.ReadOnlyMemory<byte> data) { negotiationOutput = data.ToArray(); return ValueTask.CompletedTask; }
+        ValueTask CaptureNegotiation(System.ReadOnlyMemory<byte> data) { negotiationOutput ??= data.ToArray(); return ValueTask.CompletedTask; }
 
         var client = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
             .UseMode(TelnetInterpreter.TelnetMode.Client)

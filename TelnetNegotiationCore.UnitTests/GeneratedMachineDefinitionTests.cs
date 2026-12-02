@@ -146,7 +146,7 @@ public class GeneratedMachineDefinitionTests
         await Assert.That(machine.Plan((byte)1).Target).IsEqualTo(typeof(Idle));
 
         await machine.FireAsync((byte)250);
-        await machine.FireAsync((byte)200);
+        await machine.FireAsync((byte)199);
         await machine.FireAsync((byte)255);
         await Assert.That(machine.Plan((byte)1).Target).IsEqualTo(typeof(SubNegotiating));
     }

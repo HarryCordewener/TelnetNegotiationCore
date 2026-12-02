@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **Options telnetlib3 handles that this library refused.** Each is a plugin with a page under
+  [docs/protocols](docs/protocols/index.md):
+  - `TransmitBinaryProtocol` (RFC 856, option 0): both directions, agreed by default.
+  - `StatusProtocol` (RFC 859, option 5): answers `SEND` with the options negotiated so far, and
+    `RequestStatusAsync` asks the peer.
+  - `TimingMarkProtocol` (RFC 860, option 6): answers every `DO TM`, and `SendTimingMarkAsync` reports
+    the round trip of its own.
+  - `LogoutProtocol` (RFC 727, option 18): a server's callback decides a client's `DO LOGOUT`.
+  - `SendLocationProtocol` (RFC 779, option 23).
+  - `ComPortProtocol` (RFC 2217, option 44): client commands and server answers.
+  - `ZMPProtocol` (option 93), with the core `zmp.` package answered.
+  - `AardwolfProtocol` (option 102) and `ATCPProtocol` (option 200).
+
+  Each option's subnegotiation grammar is a module of the core machine (`StatusModule`,
+  `SendLocationModule`, `ComPortModule`, `ZmpModule`, `AardwolfModule`, `AtcpModule`), and RFC 1143's Q
+  method is `OptionNegotiationMachine`, one per direction of an option.
+- **LINEMODE SLC and FORWARDMASK.** `LineModeProtocol` keeps an SLC table (`SlcTable`, `WithSlc`,
+  `OnSlcChanged`), sends it as a client after agreeing to LINEMODE, and answers the peer's triplets as
+  RFC 1184 section 5 lays out; `LineModeModule` reads the triplets. A server sets a forward mask with `RequestForwardMaskAsync`; a client
+  agrees and exposes it through `ForwardMask` and `IsForwardCharacter`.
 - **`WebSocketSubprotocolRegistry<TState>`**: the subprotocol registry for handlers that need something from the
   request, such as the client's address or whether it came over TLS. Each factory takes a `TState` and
   `RunAsync(socket, state)` passes it, so the registry is built once instead of per request, and the library still
@@ -60,6 +80,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- A LINEMODE client now follows its `WILL LINEMODE` with its SLC table, as RFC 1184 has it. Options 5,
+  23, 44, 93, 102 and 200 are framed by the machine, so their subnegotiations reach a registered plugin;
+  unregistered, they are still refused.
 - **MCCP input is about 10x faster again.** The inflater took one compressed byte per call to keep its output bounded.
   It now takes a whole chunk and hands back at most 2 KiB at a time, which bounds memory the same way. It is
   SharpZipLib's `Inflater` on every target now, as it already was on netstandard2.0, because `ZLibStream` keeps the

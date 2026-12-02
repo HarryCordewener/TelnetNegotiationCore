@@ -34,6 +34,12 @@ internal sealed class SubnegotiationBuffer
 	public const int DefaultMaxMessageSize = 1024 * 1024;
 
 	/// <summary>
+	/// The cap for options whose messages are short by nature: STATUS, SEND-LOCATION, COM-PORT, ZMP,
+	/// Aardwolf and ATCP.
+	/// </summary>
+	public const int ShortMessageMaxSize = 64 * 1024;
+
+	/// <summary>
 	/// Starting capacity. Small messages are the overwhelmingly common case.
 	/// </summary>
 	private const int InitialCapacity = 256;
@@ -132,6 +138,9 @@ internal sealed class SubnegotiationBuffer
 		}
 #endif
 	}
+
+	/// <summary>The accumulated bytes as text.</summary>
+	public string GetString(System.Text.Encoding encoding) => encoding.GetString(_bytes.ToArray());
 
 	/// <summary>
 	/// Clears the buffer, ready for the next subnegotiation.

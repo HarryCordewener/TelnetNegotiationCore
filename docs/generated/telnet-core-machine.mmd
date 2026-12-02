@@ -11,6 +11,10 @@ stateDiagram-v2
         }
         state SubNegotiation {
             [*] --> ReadingOption
+            state Aardwolf
+            state AardwolfData
+            state AtcpName
+            state AtcpValue
             state Authentication
             state AuthenticationEnding
             state AuthenticationValue
@@ -18,6 +22,8 @@ stateDiagram-v2
             state CharsetEnding
             state CharsetTTable
             state CharsetValue
+            state ComPort
+            state ComPortData
             state Encryption
             state EncryptionEnd
             state EncryptionEnding
@@ -42,6 +48,21 @@ stateDiagram-v2
             state NewEnviron
             state NewEnvironField
             state ReadingOption
+            state SendLocation
+            state SlcFlags
+            state SlcFlagsIac
+            state SlcFunction
+            state SlcFunctionIac
+            state SlcValue
+            state SlcValueIac
+            state Status
+            state StatusIs
+            state StatusIsBlock
+            state StatusIsBlockClosing
+            state StatusIsBlockIac
+            state StatusIsDoubledOption
+            state StatusIsOption
+            state StatusSend
             state SubNegotiating
             state TerminalType
             state TerminalTypeSend
@@ -52,6 +73,7 @@ stateDiagram-v2
             state XDisplayLocation
             state XDisplayLocationSend
             state XDisplayLocationValue
+            state Zmp
         }
         state Do
         state Dont
@@ -207,12 +229,28 @@ stateDiagram-v2
     Mccp1 --> Mccp1AfterWill : 251
     Mccp1 --> SubNegotiating : any
     Mccp1AfterWill --> Mccp1 : any
+    LineMode --> SlcFunction : 3
+    SlcFunctionIac --> Idle : 240
+    SlcFlagsIac --> Idle : 240
+    SlcValue --> SlcFunction : any
+    SlcValueIac --> SlcFunction : any
+    SlcValueIac --> Idle : 240
     LineModeValue --> Idle : 240
     ReadingOption --> LineMode : 34
     LineMode --> SubNegotiating : any
     LineMode --> LineModeValue : 1
     LineMode --> LineModeValue : 2
-    LineMode --> LineModeValue : 3
+    SlcFunction --> SlcFlags : any
+    SlcFunction --> SlcFunctionIac : 255
+    SlcFunctionIac --> SlcFlags : any
+    SlcFlags --> SlcValue : any
+    SlcFlags --> SlcFlagsIac : 255
+    SlcFlagsIac --> SlcValue : any
+    SlcValue --> SlcValueIac : 255
+    LineMode --> LineModeValue : 253
+    LineMode --> LineModeValue : 254
+    LineMode --> LineModeValue : 251
+    LineMode --> LineModeValue : 252
     LineModeValue --> LineModeValue : any run
     LineModeValue --> LineModeValue : 255
     AuthenticationEnding --> Idle : 240
@@ -243,3 +281,66 @@ stateDiagram-v2
     Encryption --> EncryptionEnd : 4
     EncryptionEnd --> EncryptionEnd : 255
     EncryptionEnd --> EncryptionEnd : any
+    Status --> StatusIs : 0
+    StatusSend --> Idle : 240
+    StatusIs --> Idle : 240
+    StatusIsOption --> StatusIs : any
+    StatusIsDoubledOption --> StatusIs : any
+    StatusIsDoubledOption --> Idle : 240
+    StatusIsBlockIac --> Idle : 240
+    ReadingOption --> Status : 5
+    Status --> StatusSend : 1
+    Status --> SubNegotiating : any
+    Status --> EndSubNegotiation : 255
+    StatusSend --> StatusSend : any run
+    StatusSend --> StatusSend : 255
+    StatusIs --> StatusIsOption : 251
+    StatusIs --> StatusIsOption : 252
+    StatusIs --> StatusIsOption : 253
+    StatusIs --> StatusIsOption : 254
+    StatusIs --> StatusIsBlock : 250
+    StatusIs --> StatusIs : any
+    StatusIs --> StatusIs : 255
+    StatusIsOption --> StatusIsDoubledOption : 255
+    StatusIsOption --> StatusIsDoubledOption : 240
+    StatusIsBlock --> StatusIsBlock : any run
+    StatusIsBlock --> StatusIsBlockClosing : 240
+    StatusIsBlock --> StatusIsBlockIac : 255
+    StatusIsBlockIac --> StatusIsBlock : any
+    StatusIsBlockClosing --> StatusIsBlock : 240
+    StatusIsBlockClosing --> StatusIsOption : 251
+    StatusIsBlockClosing --> StatusIsOption : 252
+    StatusIsBlockClosing --> StatusIsOption : 253
+    StatusIsBlockClosing --> StatusIsOption : 254
+    StatusIsBlockClosing --> StatusIsBlock : 250
+    StatusIsBlockClosing --> StatusIs : 255
+    StatusIsBlockClosing --> StatusIs : any
+    ReadingOption --> SendLocation : 23
+    SendLocation --> SendLocation : any run
+    SendLocation --> SendLocation : 255
+    SendLocation --> Idle : 240
+    ComPort --> ComPortData : any
+    ComPortData --> ComPortData : any run
+    ComPortData --> ComPortData : 255
+    ComPortData --> Idle : 240
+    ReadingOption --> ComPort : 44
+    ComPort --> EndSubNegotiation : 255
+    ReadingOption --> Zmp : 93
+    Zmp --> Zmp : 0
+    Zmp --> Zmp : any run
+    Zmp --> Zmp : 255
+    Zmp --> Idle : 240
+    Aardwolf --> AardwolfData : any
+    AardwolfData --> AardwolfData : any run
+    AardwolfData --> AardwolfData : 255
+    AardwolfData --> Idle : 240
+    ReadingOption --> Aardwolf : 102
+    Aardwolf --> EndSubNegotiation : 255
+    ReadingOption --> AtcpName : 200
+    AtcpName --> AtcpName : any run
+    AtcpName --> AtcpName : 255
+    AtcpName --> Idle : 240
+    AtcpValue --> AtcpValue : any run
+    AtcpValue --> AtcpValue : 255
+    AtcpValue --> Idle : 240
+    AtcpName --> AtcpValue : 32

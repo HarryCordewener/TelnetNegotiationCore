@@ -66,5 +66,46 @@ var isTrapSig = lineMode.IsTrapSigModeEnabled;
 - **SOFT_TAB (0x08)**: Advises client on tab handling (expand to spaces vs. send as tab)
 - **LIT_ECHO (0x10)**: Advises client to echo non-printable characters literally
 
-**Note:** SLC (Set Local Characters) and FORWARDMASK subnegotiations are not currently implemented. The protocol focuses on MODE negotiations, which are the most commonly used feature.
+## SLC (Set Local Characters)
+
+Each side keeps a table saying which character performs which editing or signal function: interrupt
+process, erase character, erase line, and so on (`SlcFunction`). The defaults are the usual Unix ones
+(^C, DEL, ^U, ^W and so on). A client sends its whole table once it agrees to LINEMODE, and each side
+answers the other's triplets as RFC 1184 section 5 describes:
+
+- an entry that matches this side's is not answered;
+- a value this side can take is taken and echoed back with the ACK bit set;
+- a function this side has at `SlcLevel.CantChange`, or does not support, is refused by sending
+  this side's own entry back;
+- `SLC 0 DEFAULT 0` resets the table to its defaults and sends it.
+
+```csharp
+var lineMode = new LineModeProtocol()
+    .WithSlc(SlcFunction.EraseCharacter, 0x08)                   // backspace instead of DEL
+    .WithSlc(SlcFunction.EraseLine, 0x15, SlcLevel.CantChange)   // ^U, and the peer cannot change it
+    .OnSlcChanged(table =>
+    {
+        logger.LogInformation("Erase character is now {Value}", table[SlcFunction.EraseCharacter].Value);
+        return ValueTask.CompletedTask;
+    });
+```
+
+`SlcTable` reads the current table. This library does not edit lines itself: the table tells an
+application which characters mean what.
+
+## FORWARDMASK
+
+A server can ask an editing client to send the line early when certain characters are typed. Bit 7
+of the mask's first byte is character 0, so `[0x00, 0x24]` selects LF (0x0A) and CR (0x0D):
+
+```csharp
+// Server: sends DO FORWARDMASK with the mask in the same frame.
+await lineMode.RequestForwardMaskAsync([0x00, 0x24]);
+
+// Client: agrees automatically and keeps the mask.
+if (lineMode.IsForwardCharacter(typed)) { /* send the line now */ }
+```
+
+A client clears the mask when the server sends `DONT FORWARDMASK` or LINEMODE ends. A server refuses a client's
+`DO FORWARDMASK`, since only the client forwards.
 

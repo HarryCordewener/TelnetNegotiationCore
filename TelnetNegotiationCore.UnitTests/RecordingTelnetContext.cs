@@ -280,6 +280,53 @@ public class RecordingTelnetContext : TelnetCoreContext
         return default;
     }
 
+    /// <summary>The per-option subnegotiation callbacks (STATUS, SNDLOC, COM-PORT, ZMP, Aardwolf, ATCP, SLC), in order.</summary>
+    public List<string> OptionEvents { get; } = [];
+
+    private ValueTask Option(string name)
+    {
+        OptionEvents.Add(name);
+        return default;
+    }
+
+    /// <summary>Consecutive data runs are joined, so how the input was chunked does not show.</summary>
+    private ValueTask Option(string name, ReadOnlyMemory<byte> data)
+    {
+        var hex = Hex(data.ToArray());
+        if (OptionEvents.Count > 0 && OptionEvents[^1].StartsWith(name + ":", StringComparison.Ordinal))
+        {
+            OptionEvents[^1] += hex;
+            return default;
+        }
+
+        return Option(name + ":" + hex);
+    }
+
+    public override ValueTask StatusSendAsync() => Option("StatusSend");
+    public override ValueTask StatusIsStartedAsync() => Option("StatusIsStarted");
+    public override ValueTask StatusIsOptionAsync(byte verb, byte option) => Option($"StatusIsOption:{verb}:{option}");
+    public override ValueTask StatusIsEndedAsync() => Option("StatusIsEnded");
+    public override ValueTask SendLocationStartedAsync() => Option("SendLocationStarted");
+    public override ValueTask SendLocationDataAsync(ReadOnlyMemory<byte> data) => Option("SendLocationData", data);
+    public override ValueTask SendLocationEndedAsync() => Option("SendLocationEnded");
+    public override ValueTask ComPortStartedAsync(byte command) => Option($"ComPortStarted:{command}");
+    public override ValueTask ComPortDataAsync(ReadOnlyMemory<byte> data) => Option("ComPortData", data);
+    public override ValueTask ComPortEndedAsync() => Option("ComPortEnded");
+    public override ValueTask ZmpStartedAsync() => Option("ZmpStarted");
+    public override ValueTask ZmpDataAsync(ReadOnlyMemory<byte> data) => Option("ZmpData", data);
+    public override ValueTask ZmpStringEndedAsync() => Option("ZmpStringEnded");
+    public override ValueTask ZmpEndedAsync() => Option("ZmpEnded");
+    public override ValueTask AardwolfStartedAsync(byte channel) => Option($"AardwolfStarted:{channel}");
+    public override ValueTask AardwolfDataAsync(ReadOnlyMemory<byte> data) => Option("AardwolfData", data);
+    public override ValueTask AardwolfEndedAsync() => Option("AardwolfEnded");
+    public override ValueTask AtcpStartedAsync() => Option("AtcpStarted");
+    public override ValueTask AtcpNameDataAsync(ReadOnlyMemory<byte> data) => Option("AtcpName", data);
+    public override ValueTask AtcpValueDataAsync(ReadOnlyMemory<byte> data) => Option("AtcpValue", data);
+    public override ValueTask AtcpEndedAsync() => Option("AtcpEnded");
+    public override ValueTask SlcStartedAsync() => Option("SlcStarted");
+    public override ValueTask SlcTripletAsync(byte function, byte flags, byte value) => Option($"SlcTriplet:{function}:{flags}:{value}");
+    public override ValueTask SlcEndedAsync() => Option("SlcEnded");
+
     public override ValueTask XDisplayLocationAsync(byte[] text)
     {
         XDisplayLocationReports.Add(text);
@@ -645,6 +692,8 @@ public class RecordingTelnetContext : TelnetCoreContext
         Strings(sb, "Negotiations", Negotiations);
         _newEnvironTrace.Render(sb, "NewEnvironEvents");
         Strings(sb, "PendingText", [PendingText]);
+
+        Strings(sb, "OptionEvents", OptionEvents);
         Octets(sb, "SubNegotiations", SubNegotiations);
         Bytes(sb, "TerminalSpeedReports", TerminalSpeedReports);
         Count(sb, "TerminalSpeedRequests", TerminalSpeedRequests);

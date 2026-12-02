@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using TelnetNegotiationCore.Helpers;
+using TelnetNegotiationCore.Machine;
+using TelnetNegotiationCore.Models;
+using TelnetNegotiationCore.Plugins;
+
+namespace TelnetNegotiationCore.Protocols;
+
+/// <summary>
+/// STATUS, RFC 859 (option 5): either side can ask the other which options it believes are on.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <c>WILL STATUS</c> offers to send status and <c>DO STATUS</c> asks for it. This plugin agrees to
+/// both. Once the peer has agreed to <c>WILL STATUS</c>, <see cref="RequestStatusAsync"/> sends
+/// <c>SB STATUS SEND</c> and the reply arrives through <see cref="OnStatus"/>. A <c>SEND</c> from the
+/// peer is answered with <c>SB STATUS IS</c> listing <c>WILL option</c> for each option this side has
+/// on and <c>DO option</c> for each the peer has on.
+/// </para>
+/// <para>
+/// That list comes from the negotiation as it went over the wire: an option is on for this side once
+/// it sent <c>WILL</c> and the peer sent <c>DO</c> (in either order), and the last <c>WONT</c> or
+/// <c>DONT</c> turns it off again. TIMING-MARK is left out, because RFC 860 never leaves it on.
+/// RFC 859 also lets <c>IS</c> carry the current subnegotiation parameters of each option; this
+/// plugin does not report those.
+/// </para>
+/// </remarks>
+public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
+{
+    /// <summary>The option number, 5.</summary>
+    public const byte Option = 5;
+
+    private const byte IS = 0, SEND = 1;
+
+    private readonly OptionStateTracker _state = new(Option);
+    private readonly object _ledgerLock = new();
+    private readonly byte[] _lastSentLocal = new byte[256];
+    private readonly byte[] _lastReceivedLocal = new byte[256];
+    private readonly byte[] _lastSentRemote = new byte[256];
+    private readonly byte[] _lastReceivedRemote = new byte[256];
+    private Func<StatusReport, ValueTask>? _onStatus;
+    private readonly List<byte> _reportLocal = [];
+    private readonly List<byte> _reportRemote = [];
+    private bool _offerOnConnect;
+
+    /// <summary>What the peer reported in an <c>IS</c>.</summary>
+    /// <param name="LocalOptions">The options the peer has on for itself (its <c>WILL</c> entries).</param>
+    /// <param name="RemoteOptions">The options the peer believes this side has on (its <c>DO</c> entries).</param>
+    public record StatusReport(IReadOnlyList<byte> LocalOptions, IReadOnlyList<byte> RemoteOptions);
+
+    /// <inheritdoc />
+    public override Type ProtocolType => typeof(StatusProtocol);
+
+    /// <inheritdoc />
+    public override string ProtocolName => "Status (RFC 859)";
+
+    /// <summary>Whether the peer agreed to send status, so <see cref="RequestStatusAsync"/> can be used.</summary>
+    public bool CanRequestStatus => _state.Remote;
+
+    /// <summary>Sets the callback invoked with each status report the peer sends.</summary>
+    public StatusProtocol OnStatus(Func<StatusReport, ValueTask>? callback)
+    {
+        _onStatus = callback;
+        return this;
+    }
+
+    /// <summary>Sends <c>WILL STATUS</c> and <c>DO STATUS</c> when the connection starts.</summary>
+    public StatusProtocol WithOfferOnConnect(bool offer = true)
+    {
+        _offerOnConnect = offer;
+        return this;
+    }
+
+    /// <inheritdoc />
+    public override void ConfigureStateMachine(IProtocolContext context)
+    {
+        if (_offerOnConnect)
+        {
+            context.RegisterInitialNegotiation(async () =>
+            {
+                await _state.RequestLocalAsync(true, context.SendNegotiationAsync);
+                await _state.RequestRemoteAsync(true, context.SendNegotiationAsync);
+            });
+        }
+    }
+
+    /// <summary>Asks the peer for its status.</summary>
+    /// <returns>False, and nothing is sent, when the peer has not agreed to send status.</returns>
+    public async ValueTask<bool> RequestStatusAsync()
+    {
+        if (!_state.Remote) return false;
+        await Context.SendNegotiationAsync(new byte[] { (byte)Trigger.IAC, (byte)Trigger.SB, Option, SEND, (byte)Trigger.IAC, (byte)Trigger.SE });
+        return true;
+    }
+
+    /// <summary>The options this side has on, then the options the peer has on, as negotiated so far.</summary>
+    public (IReadOnlyList<byte> Local, IReadOnlyList<byte> Remote) CurrentOptions()
+    {
+        var local = new List<byte>();
+        var remote = new List<byte>();
+        lock (_ledgerLock)
+        {
+            for (var option = 0; option < 256; option++)
+            {
+                if (option == TimingMarkProtocol.Option) continue;
+                if (_lastSentLocal[option] == (byte)Trigger.WILL && _lastReceivedLocal[option] == (byte)Trigger.DO) local.Add((byte)option);
+                if (_lastReceivedRemote[option] == (byte)Trigger.WILL && _lastSentRemote[option] == (byte)Trigger.DO) remote.Add((byte)option);
+            }
+        }
+
+        return (local, remote);
+    }
+
+    private StatusLedgerMachine? _sent;
+
+    /// <summary>
+    /// Records the negotiation verbs in a write this side made. Writes come one at a time, under the
+    /// interpreter's write lock.
+    /// </summary>
+    internal async ValueTask NoteSentAsync(ReadOnlyMemory<byte> data)
+    {
+        if (_sent is null)
+        {
+            var context = new StatusLedgerContext { Sent = RecordSent };
+            var machine = new StatusLedgerMachine(context);
+            await machine.StartAsync();
+            _sent = machine;
+        }
+
+        // Most writes are text with no command in them, and the machine would only skip them.
+        if (_sent.IsIn<StatusLedgerData>() && data.Span.IndexOf((byte)Trigger.IAC) < 0) return;
+
+        await _sent.FireAsync(data);
+    }
+
+    private void RecordSent(byte verb, byte option)
+    {
+        lock (_ledgerLock)
+        {
+            if (verb is (byte)Trigger.WILL or (byte)Trigger.WONT) _lastSentLocal[option] = verb;
+            else _lastSentRemote[option] = verb;
+        }
+    }
+
+    /// <summary>Records a negotiation verb the peer sent.</summary>
+    internal void NoteReceived(byte verb, byte option)
+    {
+        lock (_ledgerLock)
+        {
+            switch (verb)
+            {
+                case (byte)Trigger.DO or (byte)Trigger.DONT:
+                    _lastReceivedLocal[option] = verb;
+                    break;
+                case (byte)Trigger.WILL or (byte)Trigger.WONT:
+                    _lastReceivedRemote[option] = verb;
+                    break;
+            }
+        }
+    }
+
+    async ValueTask IOptionNegotiationHandler.OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context)
+    {
+        var changed = await _state.ReceiveAsync(verb, honour: true, context.SendNegotiationAsync);
+        if (changed) await OnNegotiatedAsync(_state.Local || _state.Remote);
+    }
+
+    internal async ValueTask OnStatusSendAsync(IProtocolContext context)
+    {
+        if (_state.Local) await context.SendNegotiationAsync(BuildIs());
+        else context.Logger.LogDebug("STATUS SEND ignored: this side has not agreed to WILL STATUS");
+    }
+
+    internal void BeginReport()
+    {
+        _reportLocal.Clear();
+        _reportRemote.Clear();
+    }
+
+    /// <summary>One entry of an IS. Only WILL and DO are kept; a peer reports what is on.</summary>
+    internal void AddReportEntry(byte verb, byte option)
+    {
+        // An honest report holds at most one entry per option and direction.
+        switch (verb)
+        {
+            case (byte)Trigger.WILL when _reportLocal.Count < 256:
+                _reportLocal.Add(option);
+                break;
+            case (byte)Trigger.DO when _reportRemote.Count < 256:
+                _reportRemote.Add(option);
+                break;
+        }
+    }
+
+    internal async ValueTask CompleteReportAsync(IProtocolContext context)
+    {
+        if (!_state.Remote) return;
+
+        var report = new StatusReport(_reportLocal.ToArray(), _reportRemote.ToArray());
+        _reportLocal.Clear();
+        _reportRemote.Clear();
+        context.Logger.LogDebug("STATUS IS: {Local} local, {Remote} remote", report.LocalOptions.Count, report.RemoteOptions.Count);
+        if (_onStatus is not null) await _onStatus(report);
+    }
+
+    private byte[] BuildIs()
+    {
+        var (local, remote) = CurrentOptions();
+        var frame = new List<byte> { (byte)Trigger.IAC, (byte)Trigger.SB, Option, IS };
+        foreach (var o in local)
+        {
+            frame.Add((byte)Trigger.WILL);
+            AppendOption(frame, o);
+        }
+
+        foreach (var o in remote)
+        {
+            frame.Add((byte)Trigger.DO);
+            AppendOption(frame, o);
+        }
+
+        frame.Add((byte)Trigger.IAC);
+        frame.Add((byte)Trigger.SE);
+        return [.. frame];
+    }
+
+    /// <summary>RFC 859: an IAC among the parameters is doubled, and so is an SE.</summary>
+    private static void AppendOption(List<byte> frame, byte option)
+    {
+        frame.Add(option);
+        if (option is (byte)Trigger.IAC or (byte)Trigger.SE) frame.Add(option);
+    }
+
+    /// <inheritdoc />
+    protected internal override ValueTask OnUnannounceAsync()
+    {
+        _state.Reset();
+        return default;
+    }
+
+    /// <inheritdoc />
+    protected override ValueTask OnDisposeAsync()
+    {
+        _onStatus = null;
+        return default;
+    }
+}

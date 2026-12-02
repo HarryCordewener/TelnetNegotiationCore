@@ -84,13 +84,16 @@ Each row is a plugin you register, and one page in
 | [RFC 1079](https://www.rfc-editor.org/rfc/rfc1079) | Terminal Speed | [MNES](https://tintin.mudhalla.net/protocols/mnes) | Mud New Environment Standard |
 | [RFC 1091](https://www.rfc-editor.org/rfc/rfc1091) | Terminal Type | [MCCP](https://tintin.mudhalla.net/protocols/mccp) | Compression, 2 and 3 |
 | [RFC 1096](https://www.rfc-editor.org/rfc/rfc1096) | X-Display Location | [MXP](https://www.zuggsoft.com/zmud/mxp.htm) | MUD eXtension Protocol (option 91) |
-| [RFC 1184](https://www.rfc-editor.org/rfc/rfc1184) | Line Mode (MODE) | [MCP 2.1](https://www.moo.mud.org/mcp/mcp2.html) | MUD Client Protocol, with cords |
+| [RFC 1184](https://www.rfc-editor.org/rfc/rfc1184) | Line Mode (MODE, SLC, FORWARDMASK) | [MCP 2.1](https://www.moo.mud.org/mcp/mcp2.html) | MUD Client Protocol, with cords |
 | [RFC 1372](https://www.rfc-editor.org/rfc/rfc1372) | Flow Control | [RFC 1950](https://www.rfc-editor.org/rfc/rfc1950) | ZLIB compression |
 | [RFC 1408](https://www.rfc-editor.org/rfc/rfc1408) | Environment | [RFC 2066](https://www.rfc-editor.org/rfc/rfc2066) | Charset, including TTABLE |
 | [RFC 1572](https://www.rfc-editor.org/rfc/rfc1572) | New Environment | [RFC 2941](https://www.rfc-editor.org/rfc/rfc2941) | Authentication |
-| | | [RFC 2946](https://www.rfc-editor.org/rfc/rfc2946) | Encryption |
-| | | [MSP](https://www.zuggsoft.com/zmud/msp.htm) | MUD Sound Protocol (option 90) |
-| | | [Pueblo](https://github.com/HarryCordewener/TelnetNegotiationCore/blob/main/docs/protocols/pueblo.md) | Pueblo handshake (in-band, no option) |
+| [RFC 727](https://www.rfc-editor.org/rfc/rfc727) | Logout | [RFC 2946](https://www.rfc-editor.org/rfc/rfc2946) | Encryption |
+| [RFC 779](https://www.rfc-editor.org/rfc/rfc779) | Send Location | [MSP](https://www.zuggsoft.com/zmud/msp.htm) | MUD Sound Protocol (option 90) |
+| [RFC 856](https://www.rfc-editor.org/rfc/rfc856) | Transmit Binary | ZMP | Zenith MUD Protocol (option 93) |
+| [RFC 859](https://www.rfc-editor.org/rfc/rfc859) | Status | ATCP | Achaea Telnet Client Protocol (option 200) |
+| [RFC 860](https://www.rfc-editor.org/rfc/rfc860) | Timing Mark | Aardwolf | Aardwolf's option 102 |
+| [RFC 2217](https://www.rfc-editor.org/rfc/rfc2217) | Com Port Control | [Pueblo](https://github.com/HarryCordewener/TelnetNegotiationCore/blob/main/docs/protocols/pueblo.md) | Pueblo handshake (in-band, no option) |
 | | | [Terminal queries](https://github.com/HarryCordewener/TelnetNegotiationCore/blob/main/docs/protocols/terminal-queries.md) | Kitty graphics, sixel, cell size and version, asked of the terminal (in-band, no option) |
 
 ## Rendering ANSI, MXP, and other markup

@@ -25,5 +25,5 @@ The interval must be between **1 second** (`TelnetInterpreter.MinimumKeepAliveIn
 
 Works in both client and server mode. If the send throws — usually because the peer is gone — the exception is logged as a warning and the keep-alive stops for that connection. It is never rethrown onto your application and it does not disturb the byte-processing loop; you find out the connection is dead the same way you do today, from your read loop completing.
 
-> **A NOP keep-alive is not peer-liveness detection.** A successful send only proves the local write succeeded — the peer is not required to answer, so a peer that has silently vanished is not noticed until TCP retransmission gives up. Confirming the peer is alive needs a round trip it must answer, such as TIMING-MARK (RFC 860, option 6), which this library does not implement.
+> **A NOP keep-alive is not peer-liveness detection.** A successful send only proves the local write succeeded — the peer is not required to answer, so a peer that has silently vanished is not noticed until TCP retransmission gives up. Confirming the peer is alive needs a round trip it must answer, such as TIMING-MARK (RFC 860, option 6): register [`TimingMarkProtocol`](../protocols/timing-mark.md) and call `SendTimingMarkAsync`.
 
