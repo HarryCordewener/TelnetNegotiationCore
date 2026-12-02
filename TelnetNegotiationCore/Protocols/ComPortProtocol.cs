@@ -50,7 +50,7 @@ public enum ComPortCommand : byte
 /// and the other settings as one byte each. This plugin does not interpret them further.
 /// </para>
 /// </remarks>
-public class ComPortProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, IRawSubnegotiationHandler
+public class ComPortProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
 {
     /// <summary>The option number, 44.</summary>
     public const byte Option = 44;
@@ -59,6 +59,8 @@ public class ComPortProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandl
     public const byte ServerOffset = 100;
 
     private readonly OptionStateTracker _state = new(Option);
+    private readonly SubnegotiationBuffer _value = new(SubnegotiationBuffer.ShortMessageMaxSize);
+    private byte _code;
     private Func<ComPortCommand, byte[], ValueTask<byte[]?>>? _onClientCommand;
     private Func<ComPortCommand, byte[], ValueTask>? _onServerMessage;
     private string? _signature;
@@ -163,12 +165,20 @@ public class ComPortProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandl
         if (changed) await OnNegotiatedAsync(IsActive);
     }
 
-    async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
+    internal void BeginMessage(byte command)
     {
-        if (!IsActive || payload.Length == 0) return;
+        _code = command;
+        _value.Reset();
+    }
 
-        var code = payload[0];
-        var value = payload.AsSpan(1).ToArray();
+    internal void AppendMessage(ReadOnlySpan<byte> data) => _value.AddRange(data);
+
+    internal async ValueTask CompleteMessageAsync(IProtocolContext context)
+    {
+        if (!IsActive || _value.Overflowed) return;
+
+        var code = _code;
+        var value = _value.Bytes.ToArray();
         if (context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server)
         {
             if (code >= ServerOffset) return;

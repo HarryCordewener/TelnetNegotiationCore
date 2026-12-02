@@ -46,7 +46,6 @@ public class LineModeProtocol : TelnetProtocolPluginBase
     // Subnegotiation type constants
     private const int SUBNEG_TYPE_MODE = 1;
     private const int SUBNEG_TYPE_FORWARDMASK = 2;
-    private const int SUBNEG_TYPE_SLC = 3;
     
     private byte _currentMode = 0;
     private bool _lineModeEnabled = false;
@@ -55,6 +54,10 @@ public class LineModeProtocol : TelnetProtocolPluginBase
     private Func<IReadOnlyDictionary<SlcFunction, SlcEntry>, ValueTask>? _onSlcChanged;
     private Func<byte[]?, ValueTask>? _onForwardMaskChanged;
     private readonly SlcTableState _slc = new();
+    private const int MaxSlcTriplets = 256;
+    private readonly List<byte> _slcReply = [];
+    private int _slcTriplets;
+    private bool _slcChanged;
     private byte[]? _forwardMask;
     private byte[]? _pendingForwardMask;
 
@@ -386,6 +389,30 @@ public class LineModeProtocol : TelnetProtocolPluginBase
         return CompleteLineModeAsync(context);
     }
 
+    internal void BeginSlc()
+    {
+        _slcReply.Clear();
+        _slcTriplets = 0;
+        _slcChanged = false;
+    }
+
+    /// <summary>One SLC triplet, as the machine reads it.</summary>
+    internal void AddSlcTriplet(byte function, byte flags, byte value)
+    {
+        // RFC 1184 defines 30 functions; a peer that sends far more is not negotiating.
+        if (++_slcTriplets > MaxSlcTriplets) return;
+        _slc.Apply(function, flags, value, Context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server, _slcReply, ref _slcChanged);
+    }
+
+    internal async ValueTask CompleteSlcAsync(IProtocolContext context)
+    {
+        context.Logger.LogDebug("Received SLC with {Count} triplets; answering {Reply}", _slcTriplets, _slcReply.Count / 3);
+        if (_slcReply.Count > 0) await context.SendNegotiationAsync(SlcFrame(_slcReply));
+        var changed = _slcChanged;
+        BeginSlc();
+        if (changed && _onSlcChanged != null) await _onSlcChanged(_slc.Snapshot());
+    }
+
     private async ValueTask WillLineModeAsync(IProtocolContext context)
     {
         context.Logger.LogDebug("Client willing to use line mode - sending WILL");
@@ -464,13 +491,6 @@ public class LineModeProtocol : TelnetProtocolPluginBase
         {
             // RFC 1184 carries the mask only inside DO FORWARDMASK; a bare FORWARDMASK frame means nothing.
             context.Logger.LogDebug("Ignoring a bare FORWARDMASK subnegotiation");
-        }
-        else if (_subnegotiationType == SUBNEG_TYPE_SLC)
-        {
-            var reply = _slc.Process(_buffer, context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server, out var changed);
-            context.Logger.LogDebug("Received SLC with {Count} triplets; answering {Reply}", _buffer.Count / 3, reply.Count / 3);
-            if (reply.Count > 0) await context.SendNegotiationAsync(SlcFrame(reply));
-            if (changed && _onSlcChanged != null) await _onSlcChanged(_slc.Snapshot());
         }
         else if (_subnegotiationType is (byte)Trigger.DO or (byte)Trigger.DONT or (byte)Trigger.WILL or (byte)Trigger.WONT
             && _buffer.Count > 0 && _buffer[0] == FORWARDMASK_OPTION)

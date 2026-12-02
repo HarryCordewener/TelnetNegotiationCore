@@ -641,11 +641,15 @@ public class Telnetlib3OptionTests : BaseTest
 		await using var h = await Server(b => b.AddPlugin(new ZMPProtocol().OnCommand(_ => { commands++; return default; })));
 		await h.SendAsync(IAC, DO, 93);
 
-		var big = Enumerable.Repeat((byte)'x', Machine.RawSubnegotiationModule.MaxPayloadBytes + 1).ToArray();
+		var big = Enumerable.Repeat((byte)'x', Helpers.SubnegotiationBuffer.ShortMessageMaxSize + 1).ToArray();
 		await h.SendAsync([.. Sb(93, big), .. Ascii("ok\r\n")]);
 
 		await Assert.That(commands).IsEqualTo(0);
 		await Assert.That(h.Lines).IsEquivalentTo(new[] { "ok" });
+
+		// The next command starts clean.
+		await h.SendAsync(Sb(93, [.. Ascii("x.y"), 0]));
+		await Assert.That(commands).IsEqualTo(1);
 	}
 
 	[Test]

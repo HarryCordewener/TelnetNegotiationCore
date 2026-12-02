@@ -273,12 +273,125 @@ public partial class TelnetInterpreter
         // connection. Nothing to do in either case.
         public override ValueTask SubNegotiatedAsync(byte option, ReadOnlyMemory<byte> payload) => default;
 
-        public override ValueTask RawSubNegotiatedAsync(byte option, byte[] payload) =>
-            s_wiredOptions.TryGetValue(option, out var type)
-                && owner.PluginManager?.IsPluginEnabled(type) == true
-                && owner.PluginManager.GetPlugin(type) is Protocols.IRawSubnegotiationHandler handler
-                ? handler.OnSubnegotiationAsync(option, payload, Context())
-                : default;
+        public override ValueTask StatusSendAsync() =>
+            TryGetEnabledPlugin<Protocols.StatusProtocol>(out var status) ? status.OnStatusSendAsync(Context()) : default;
+
+        public override ValueTask StatusIsStartedAsync()
+        {
+            if (TryGetEnabledPlugin<Protocols.StatusProtocol>(out var status)) status.BeginReport();
+            return default;
+        }
+
+        public override ValueTask StatusIsOptionAsync(byte verb, byte option)
+        {
+            if (TryGetEnabledPlugin<Protocols.StatusProtocol>(out var status)) status.AddReportEntry(verb, option);
+            return default;
+        }
+
+        public override ValueTask StatusIsEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.StatusProtocol>(out var status) ? status.CompleteReportAsync(Context()) : default;
+
+        public override ValueTask SendLocationStartedAsync()
+        {
+            if (TryGetEnabledPlugin<Protocols.SendLocationProtocol>(out var sendLocation)) sendLocation.BeginLocation();
+            return default;
+        }
+
+        public override ValueTask SendLocationDataAsync(ReadOnlyMemory<byte> data)
+        {
+            if (TryGetEnabledPlugin<Protocols.SendLocationProtocol>(out var sendLocation)) sendLocation.AppendLocation(data.Span);
+            return default;
+        }
+
+        public override ValueTask SendLocationEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.SendLocationProtocol>(out var sendLocation) ? sendLocation.CompleteLocationAsync(Context()) : default;
+
+        public override ValueTask ComPortStartedAsync(byte command)
+        {
+            if (TryGetEnabledPlugin<Protocols.ComPortProtocol>(out var comPort)) comPort.BeginMessage(command);
+            return default;
+        }
+
+        public override ValueTask ComPortDataAsync(ReadOnlyMemory<byte> data)
+        {
+            if (TryGetEnabledPlugin<Protocols.ComPortProtocol>(out var comPort)) comPort.AppendMessage(data.Span);
+            return default;
+        }
+
+        public override ValueTask ComPortEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.ComPortProtocol>(out var comPort) ? comPort.CompleteMessageAsync(Context()) : default;
+
+        public override ValueTask ZmpStartedAsync()
+        {
+            if (TryGetEnabledPlugin<Protocols.ZMPProtocol>(out var zmp)) zmp.BeginCommand();
+            return default;
+        }
+
+        public override ValueTask ZmpDataAsync(ReadOnlyMemory<byte> data)
+        {
+            if (TryGetEnabledPlugin<Protocols.ZMPProtocol>(out var zmp)) zmp.AppendCommand(data.Span);
+            return default;
+        }
+
+        public override ValueTask ZmpStringEndedAsync()
+        {
+            if (TryGetEnabledPlugin<Protocols.ZMPProtocol>(out var zmp)) zmp.EndString(Context());
+            return default;
+        }
+
+        public override ValueTask ZmpEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.ZMPProtocol>(out var zmp) ? zmp.CompleteCommandAsync(Context()) : default;
+
+        public override ValueTask AardwolfStartedAsync(byte channel)
+        {
+            if (TryGetEnabledPlugin<Protocols.AardwolfProtocol>(out var aardwolf)) aardwolf.BeginMessage(channel);
+            return default;
+        }
+
+        public override ValueTask AardwolfDataAsync(ReadOnlyMemory<byte> data)
+        {
+            if (TryGetEnabledPlugin<Protocols.AardwolfProtocol>(out var aardwolf)) aardwolf.AppendMessage(data.Span);
+            return default;
+        }
+
+        public override ValueTask AardwolfEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.AardwolfProtocol>(out var aardwolf) ? aardwolf.CompleteMessageAsync(Context()) : default;
+
+        public override ValueTask AtcpStartedAsync()
+        {
+            if (TryGetEnabledPlugin<Protocols.ATCPProtocol>(out var atcp)) atcp.BeginMessage();
+            return default;
+        }
+
+        public override ValueTask AtcpNameDataAsync(ReadOnlyMemory<byte> data)
+        {
+            if (TryGetEnabledPlugin<Protocols.ATCPProtocol>(out var atcp)) atcp.AppendName(data.Span);
+            return default;
+        }
+
+        public override ValueTask AtcpValueDataAsync(ReadOnlyMemory<byte> data)
+        {
+            if (TryGetEnabledPlugin<Protocols.ATCPProtocol>(out var atcp)) atcp.AppendValue(data.Span);
+            return default;
+        }
+
+        public override ValueTask AtcpEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.ATCPProtocol>(out var atcp) ? atcp.CompleteMessageAsync(Context()) : default;
+
+        public override ValueTask SlcStartedAsync()
+        {
+            if (TryGetEnabledPlugin<Protocols.LineModeProtocol>(out var lineMode)) lineMode.BeginSlc();
+            return default;
+        }
+
+        public override ValueTask SlcTripletAsync(byte function, byte flags, byte value)
+        {
+            if (TryGetEnabledPlugin<Protocols.LineModeProtocol>(out var lineMode)) lineMode.AddSlcTriplet(function, flags, value);
+            return default;
+        }
+
+        public override ValueTask SlcEndedAsync() =>
+            TryGetEnabledPlugin<Protocols.LineModeProtocol>(out var lineMode) ? lineMode.CompleteSlcAsync(Context()) : default;
 
         // Same discriminator-byte restoration AuthenticationSendAsync/AuthenticationIsAsync need --
         // ENCRYPT shares AUTHENTICATION's exact Stateless capture shape (RFC 2946 mirrors RFC 2941's).

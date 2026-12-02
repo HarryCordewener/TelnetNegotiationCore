@@ -31,12 +31,16 @@ namespace TelnetNegotiationCore.Protocols;
 /// lacks its NUL is still read.
 /// </para>
 /// </remarks>
-public class ZMPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, IRawSubnegotiationHandler
+public class ZMPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
 {
     /// <summary>The option number, 93.</summary>
     public const byte Option = 93;
 
     private readonly ServerOfferedOption _option = new(Option);
+    private readonly SubnegotiationBuffer _current = new(SubnegotiationBuffer.ShortMessageMaxSize);
+    private readonly List<string> _parts = [];
+    private int _commandBytes;
+    private bool _overflowed;
     private readonly HashSet<string> _supported = new(StringComparer.Ordinal) { "zmp." };
     private Func<IReadOnlyList<string>, ValueTask>? _onCommand;
     private string[]? _ident;
@@ -128,26 +132,6 @@ public class ZMPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, 
         return SubnegotiationFrame.Build(Option, payload.ToArray());
     }
 
-    internal static List<string> Decode(byte[] payload, Encoding encoding)
-    {
-        var parts = new List<string>();
-        var start = 0;
-        while (start < payload.Length)
-        {
-            var end = Array.IndexOf(payload, (byte)0, start);
-            if (end < 0)
-            {
-                parts.Add(encoding.GetString(payload, start, payload.Length - start));
-                break;
-            }
-
-            parts.Add(encoding.GetString(payload, start, end - start));
-            start = end + 1;
-        }
-
-        return parts;
-    }
-
     async ValueTask IOptionNegotiationHandler.OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context)
     {
         if (!await _option.ReceiveAsync(verb, context)) return;
@@ -159,14 +143,39 @@ public class ZMPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, 
         }
     }
 
-    async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
+    internal void BeginCommand()
     {
-        if (!_option.IsActive) return;
+        _current.Reset();
+        _parts.Clear();
+        _commandBytes = 0;
+        _overflowed = false;
+    }
 
-        var parts = Decode(payload, context.CurrentEncoding);
-        if (parts.Count == 0 || parts[0].Length == 0) return;
+    internal void AppendCommand(ReadOnlySpan<byte> data)
+    {
+        _commandBytes += data.Length;
+        if (_commandBytes > SubnegotiationBuffer.ShortMessageMaxSize) _overflowed = true;
+        if (!_overflowed) _current.AddRange(data);
+    }
 
-        context.Logger.LogDebug("ZMP command {Command} with {Count} arguments", parts[0], parts.Count - 1);
+    internal void EndString(IProtocolContext context)
+    {
+        if (_overflowed) return;
+        _parts.Add(_current.GetString(context.CurrentEncoding));
+        _current.Reset();
+    }
+
+    internal async ValueTask CompleteCommandAsync(IProtocolContext context)
+    {
+        if (!_option.IsActive || _overflowed) return;
+
+        // A last string without its NUL still counts.
+        if (_current.Count > 0) EndString(context);
+        var parts = _parts.ToArray();
+        _parts.Clear();
+        if (parts.Length == 0 || parts[0].Length == 0) return;
+
+        context.Logger.LogDebug("ZMP command {Command} with {Count} arguments", parts[0], parts.Length - 1);
         switch (parts[0])
         {
             case "zmp.ping":
@@ -174,7 +183,7 @@ public class ZMPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, 
                 await context.SendNegotiationAsync(Encode(["zmp.time", now], context.CurrentEncoding));
                 break;
 
-            case "zmp.check" when parts.Count > 1:
+            case "zmp.check" when parts.Length > 1:
                 await context.SendNegotiationAsync(Encode([Supports(parts[1]) ? "zmp.support" : "zmp.no-support", parts[1]], context.CurrentEncoding));
                 break;
 

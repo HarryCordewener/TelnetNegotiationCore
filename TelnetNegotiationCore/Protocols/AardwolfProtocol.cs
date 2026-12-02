@@ -22,7 +22,7 @@ namespace TelnetNegotiationCore.Protocols;
 /// arrived.
 /// </para>
 /// </remarks>
-public class AardwolfProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, IRawSubnegotiationHandler
+public class AardwolfProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
 {
     /// <summary>The option number, 102.</summary>
     public const byte Option = 102;
@@ -34,6 +34,8 @@ public class AardwolfProtocol : TelnetProtocolPluginBase, IOptionNegotiationHand
     public const byte TickChannel = 101;
 
     private readonly ServerOfferedOption _option = new(Option);
+    private readonly SubnegotiationBuffer _data = new(SubnegotiationBuffer.ShortMessageMaxSize);
+    private byte _channel;
     private Func<byte, byte[], ValueTask>? _onMessage;
 
     /// <inheritdoc />
@@ -82,12 +84,20 @@ public class AardwolfProtocol : TelnetProtocolPluginBase, IOptionNegotiationHand
         if (await _option.ReceiveAsync(verb, context)) await OnNegotiatedAsync(_option.IsActive);
     }
 
-    async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
+    internal void BeginMessage(byte channel)
     {
-        if (!_option.IsActive || payload.Length == 0) return;
+        _channel = channel;
+        _data.Reset();
+    }
 
-        context.Logger.LogDebug("Aardwolf message on channel {Channel}, {Length} bytes", payload[0], payload.Length - 1);
-        if (_onMessage is not null) await _onMessage(payload[0], payload.AsSpan(1).ToArray());
+    internal void AppendMessage(ReadOnlySpan<byte> data) => _data.AddRange(data);
+
+    internal async ValueTask CompleteMessageAsync(IProtocolContext context)
+    {
+        if (!_option.IsActive || _data.Overflowed) return;
+
+        context.Logger.LogDebug("Aardwolf message on channel {Channel}, {Length} bytes", _channel, _data.Count);
+        if (_onMessage is not null) await _onMessage(_channel, _data.Bytes.ToArray());
     }
 
     /// <inheritdoc />

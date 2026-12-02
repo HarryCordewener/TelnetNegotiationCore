@@ -5,8 +5,8 @@ using StateAlchemist;
 namespace TelnetNegotiationCore.Machine;
 
 // LINEMODE (RFC 1184, option 34): one sub-command — MODE, FORWARDMASK or SLC — followed by its data, of no
-// fixed length, until IAC SE. Interpreting the mode bits, the forward mask or the SLC triples stays exactly
-// where it lives today, called through the context with the sub-command and the raw bytes.
+// fixed length, until IAC SE. MODE and FORWARDMASK reach the context with their raw bytes; SLC is read here
+// as its triplets, each one a call.
 
 /// <summary>Reading which of MODE, FORWARDMASK or SLC this subnegotiation is.</summary>
 public struct LineMode : IState<SubNegotiation>
@@ -33,10 +33,57 @@ public struct LineModeValue : IState<SubNegotiation>
     public bool Overflowed;
 }
 
+/// <summary>SLC: reading a triplet's function byte, or the end of the list.</summary>
+public struct SlcFunction : IState<SubNegotiation>
+{
+}
+
+/// <summary>SLC: an IAC where a function byte was due.</summary>
+public struct SlcFunctionIac : IState<SubNegotiation>
+{
+}
+
+/// <summary>SLC: reading a triplet's flags.</summary>
+public struct SlcFlags : IState<SubNegotiation>
+{
+    public byte Function;
+}
+
+/// <summary>SLC: an IAC where the flags were due.</summary>
+public struct SlcFlagsIac : IState<SubNegotiation>
+{
+    public byte Function;
+}
+
+/// <summary>SLC: reading a triplet's value.</summary>
+public struct SlcValue : IState<SubNegotiation>
+{
+    public byte Function;
+
+    public byte Flags;
+}
+
+/// <summary>SLC: an IAC where the value was due.</summary>
+public struct SlcValueIac : IState<SubNegotiation>
+{
+    public byte Function;
+
+    public byte Flags;
+}
+
 public abstract partial class TelnetCoreContext
 {
-    /// <summary>MODE, FORWARDMASK or SLC arrived with its data, once IAC SE closes it.</summary>
+    /// <summary>MODE, FORWARDMASK, or a DO/DONT/WILL/WONT for FORWARDMASK, arrived with its data, once IAC SE closes it.</summary>
     public abstract ValueTask LineModeAsync(byte kind, byte[] data);
+
+    /// <summary>An SLC list began.</summary>
+    public abstract ValueTask SlcStartedAsync();
+
+    /// <summary>One SLC triplet: function, flags (level, ACK, FLUSHIN, FLUSHOUT) and value.</summary>
+    public abstract ValueTask SlcTripletAsync(byte function, byte flags, byte value);
+
+    /// <summary>The SLC list is complete.</summary>
+    public abstract ValueTask SlcEndedAsync();
 }
 
 [Module]
@@ -72,8 +119,107 @@ public static class LineModeModule
     [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(ForwardMask)]
     public static void ReadingForwardMask(ref LineModeValue to) => to.Kind = ForwardMask;
 
-    [Transition(From = typeof(LineMode), To = typeof(LineModeValue)), On(Slc)]
-    public static void ReadingSlc(ref LineModeValue to) => to.Kind = Slc;
+    [Transition(From = typeof(LineMode), To = typeof(SlcFunction)), On(Slc)]
+    public static class ReadingSlc
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context) => context.SlcStartedAsync();
+    }
+
+    // SLC: function, flags, value, repeated. Each field is one byte, and a 255 in any of them is doubled, so
+    // an IAC moves to that field's own IAC state: a second IAC is the field's value, SE ends the subnegotiation.
+
+    [Transition(From = typeof(SlcFunction), To = typeof(SlcFlags)), OnAny]
+    public static void FunctionRead(ref SlcFlags to, byte value) => to.Function = value;
+
+    [Transition(From = typeof(SlcFunction), To = typeof(SlcFunctionIac)), On(IAC)]
+    public static void FunctionIac()
+    {
+    }
+
+    [Transition(From = typeof(SlcFunctionIac), To = typeof(SlcFlags)), OnAny]
+    public static void FunctionAfterIac(ref SlcFlags to, byte value) => to.Function = value;
+
+    [Transition(From = typeof(SlcFunctionIac), To = typeof(Idle)), On(SE)]
+    public static class SlcEnded
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context) => context.SlcEndedAsync();
+    }
+
+    [Transition(From = typeof(SlcFlags), To = typeof(SlcValue)), OnAny]
+    public static void FlagsRead(in SlcFlags from, ref SlcValue to, byte value)
+    {
+        to.Function = from.Function;
+        to.Flags = value;
+    }
+
+    [Transition(From = typeof(SlcFlags), To = typeof(SlcFlagsIac)), On(IAC)]
+    public static void FlagsIac(in SlcFlags from, ref SlcFlagsIac to) => to.Function = from.Function;
+
+    [Transition(From = typeof(SlcFlagsIac), To = typeof(SlcValue)), OnAny]
+    public static void FlagsAfterIac(in SlcFlagsIac from, ref SlcValue to, byte value)
+    {
+        to.Function = from.Function;
+        to.Flags = value;
+    }
+
+    /// <summary>The subnegotiation ended part-way through a triplet, which is dropped.</summary>
+    [Transition(From = typeof(SlcFlagsIac), To = typeof(Idle)), On(SE)]
+    public static class SlcEndedAfterFunction
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context) => context.SlcEndedAsync();
+    }
+
+    [Transition(From = typeof(SlcValue), To = typeof(SlcFunction)), OnAny]
+    public static class ValueRead
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context, in SlcValue from, byte value) =>
+            context.SlcTripletAsync(from.Function, from.Flags, value);
+    }
+
+    [Transition(From = typeof(SlcValue), To = typeof(SlcValueIac)), On(IAC)]
+    public static void ValueIac(in SlcValue from, ref SlcValueIac to)
+    {
+        to.Function = from.Function;
+        to.Flags = from.Flags;
+    }
+
+    [Transition(From = typeof(SlcValueIac), To = typeof(SlcFunction)), OnAny]
+    public static class ValueAfterIac
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context, in SlcValueIac from, byte value) =>
+            context.SlcTripletAsync(from.Function, from.Flags, value);
+    }
+
+    /// <summary>The subnegotiation ended part-way through a triplet, which is dropped.</summary>
+    [Transition(From = typeof(SlcValueIac), To = typeof(Idle)), On(SE)]
+    public static class SlcEndedAfterFlags
+    {
+        public static void Transform()
+        {
+        }
+
+        public static ValueTask CompletedAsync(TelnetCoreContext context) => context.SlcEndedAsync();
+    }
 
     /// <summary>
     /// <c>DO</c>, <c>DONT</c>, <c>WILL</c> or <c>WONT</c> inside the subnegotiation: RFC 1184 negotiates

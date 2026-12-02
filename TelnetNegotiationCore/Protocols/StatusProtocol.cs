@@ -27,7 +27,7 @@ namespace TelnetNegotiationCore.Protocols;
 /// plugin does not report those.
 /// </para>
 /// </remarks>
-public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, IRawSubnegotiationHandler
+public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
 {
     /// <summary>The option number, 5.</summary>
     public const byte Option = 5;
@@ -41,6 +41,8 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
     private readonly byte[] _lastSentRemote = new byte[256];
     private readonly byte[] _lastReceivedRemote = new byte[256];
     private Func<StatusReport, ValueTask>? _onStatus;
+    private readonly List<byte> _reportLocal = [];
+    private readonly List<byte> _reportRemote = [];
     private bool _offerOnConnect;
 
     /// <summary>What the peer reported in an <c>IS</c>.</summary>
@@ -192,26 +194,42 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
         if (changed) await OnNegotiatedAsync(_state.Local || _state.Remote);
     }
 
-    async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
+    internal async ValueTask OnStatusSendAsync(IProtocolContext context)
     {
-        if (payload.Length == 0) return;
+        if (_state.Local) await context.SendNegotiationAsync(BuildIs());
+        else context.Logger.LogDebug("STATUS SEND ignored: this side has not agreed to WILL STATUS");
+    }
 
-        switch (payload[0])
+    internal void BeginReport()
+    {
+        _reportLocal.Clear();
+        _reportRemote.Clear();
+    }
+
+    /// <summary>One entry of an IS. Only WILL and DO are kept; a peer reports what is on.</summary>
+    internal void AddReportEntry(byte verb, byte option)
+    {
+        // An honest report holds at most one entry per option and direction.
+        switch (verb)
         {
-            case SEND when _state.Local:
-                await context.SendNegotiationAsync(BuildIs());
+            case (byte)Trigger.WILL when _reportLocal.Count < 256:
+                _reportLocal.Add(option);
                 break;
-
-            case SEND:
-                context.Logger.LogDebug("STATUS SEND ignored: this side has not agreed to WILL STATUS");
-                break;
-
-            case IS when _state.Remote:
-                var report = Parse(payload.AsSpan(1));
-                context.Logger.LogDebug("STATUS IS: {Local} local, {Remote} remote", report.LocalOptions.Count, report.RemoteOptions.Count);
-                if (_onStatus is not null) await _onStatus(report);
+            case (byte)Trigger.DO when _reportRemote.Count < 256:
+                _reportRemote.Add(option);
                 break;
         }
+    }
+
+    internal async ValueTask CompleteReportAsync(IProtocolContext context)
+    {
+        if (!_state.Remote) return;
+
+        var report = new StatusReport(_reportLocal.ToArray(), _reportRemote.ToArray());
+        _reportLocal.Clear();
+        _reportRemote.Clear();
+        context.Logger.LogDebug("STATUS IS: {Local} local, {Remote} remote", report.LocalOptions.Count, report.RemoteOptions.Count);
+        if (_onStatus is not null) await _onStatus(report);
     }
 
     private byte[] BuildIs()
@@ -240,52 +258,6 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
     {
         frame.Add(option);
         if (option is (byte)Trigger.IAC or (byte)Trigger.SE) frame.Add(option);
-    }
-
-    /// <summary>Reads the WILL/DO pairs of an IS, skipping any SB blocks it carries.</summary>
-    internal static StatusReport Parse(ReadOnlySpan<byte> body)
-    {
-        var local = new List<byte>();
-        var remote = new List<byte>();
-        for (var i = 0; i < body.Length; i++)
-        {
-            var command = body[i];
-            if (i + 1 >= body.Length) break;
-            var option = body[i + 1];
-            var width = 2;
-            // A doubled SE (or IAC) is one option byte.
-            if (option is (byte)Trigger.IAC or (byte)Trigger.SE && i + 2 < body.Length && body[i + 2] == option) width = 3;
-
-            switch (command)
-            {
-                case (byte)Trigger.WILL:
-                    local.Add(option);
-                    break;
-                case (byte)Trigger.DO:
-                    remote.Add(option);
-                    break;
-                case (byte)Trigger.SB:
-                    // SB option <parameters> SE, where a parameter SE is doubled.
-                    var j = i + 2;
-                    while (j < body.Length)
-                    {
-                        if (body[j] == (byte)Trigger.SE)
-                        {
-                            if (j + 1 < body.Length && body[j + 1] == (byte)Trigger.SE) { j += 2; continue; }
-                            break;
-                        }
-
-                        j++;
-                    }
-
-                    i = j;
-                    continue;
-            }
-
-            i += width - 1;
-        }
-
-        return new StatusReport(local, remote);
     }
 
     /// <inheritdoc />

@@ -40,7 +40,8 @@ public class LineModeAuthenticationEncryptionMachineTests
         var slc = await Run([IAC, SB, 34, 3, 9, 9, 9, IAC, SE]);
 
         await Assert.That(forwardMask.LineModeMessages[0].Kind).IsEqualTo((byte)2);
-        await Assert.That(slc.LineModeMessages[0].Kind).IsEqualTo((byte)3);
+        await Assert.That(slc.LineModeMessages).IsEmpty();
+        await Assert.That(slc.OptionEvents).IsEquivalentTo(new[] { "SlcStarted", "SlcTriplet:9:9:9", "SlcEnded" });
     }
 
     [Test]

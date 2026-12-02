@@ -25,12 +25,14 @@ namespace TelnetNegotiationCore.Protocols;
 /// lines and may be empty. Text is read and written in the connection's current encoding.
 /// </para>
 /// </remarks>
-public class ATCPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, IRawSubnegotiationHandler
+public class ATCPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
 {
     /// <summary>The option number, 200.</summary>
     public const byte Option = 200;
 
     private readonly ServerOfferedOption _option = new(Option);
+    private readonly SubnegotiationBuffer _name = new(SubnegotiationBuffer.ShortMessageMaxSize);
+    private readonly SubnegotiationBuffer _value = new(SubnegotiationBuffer.ShortMessageMaxSize);
     private Func<(string Message, string Value), ValueTask>? _onMessage;
     private string? _hello;
 
@@ -92,13 +94,6 @@ public class ATCPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler,
     internal static byte[] Encode(string message, string value, Encoding encoding) =>
         SubnegotiationFrame.Build(Option, encoding.GetBytes(value.Length == 0 ? message : $"{message} {value}"));
 
-    internal static (string Message, string Value) Decode(byte[] payload, Encoding encoding)
-    {
-        var text = encoding.GetString(payload);
-        var space = text.IndexOf(' ');
-        return space < 0 ? (text, string.Empty) : (text[..space], text[(space + 1)..]);
-    }
-
     async ValueTask IOptionNegotiationHandler.OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context)
     {
         if (!await _option.ReceiveAsync(verb, context)) return;
@@ -110,12 +105,22 @@ public class ATCPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler,
         }
     }
 
-    async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
+    internal void BeginMessage()
     {
-        if (!_option.IsActive || payload.Length == 0) return;
+        _name.Reset();
+        _value.Reset();
+    }
 
-        var message = Decode(payload, context.CurrentEncoding);
-        context.Logger.LogDebug("ATCP message {Message}", message.Message);
+    internal void AppendName(ReadOnlySpan<byte> data) => _name.AddRange(data);
+
+    internal void AppendValue(ReadOnlySpan<byte> data) => _value.AddRange(data);
+
+    internal async ValueTask CompleteMessageAsync(IProtocolContext context)
+    {
+        if (!_option.IsActive || _name.Count == 0 || _name.Overflowed || _value.Overflowed) return;
+
+        var message = (_name.GetString(context.CurrentEncoding), _value.GetString(context.CurrentEncoding));
+        context.Logger.LogDebug("ATCP message {Message}", message.Item1);
         if (_onMessage is not null) await _onMessage(message);
     }
 

@@ -120,116 +120,104 @@ internal sealed class SlcTableState
     }
 
     /// <summary>
-    /// Applies a peer's triplets and returns the triplets owed in reply (empty when none are).
+    /// Applies one of a peer's triplets, adding to <paramref name="reply"/> the triplets it is owed.
     /// </summary>
-    /// <param name="data">The SLC payload: function, flags, value, repeated.</param>
     /// <param name="isServer">
     /// Whether this side is the server, which settles crossed proposals by keeping its own value.
     /// </param>
-    /// <param name="changed">Whether any entry of this side's table changed.</param>
-    public List<byte> Process(IReadOnlyList<byte> data, bool isServer, out bool changed)
+    /// <param name="changed">Set when an entry of this side's table changed; left alone otherwise.</param>
+    public void Apply(byte function, byte flags, byte value, bool isServer, List<byte> reply, ref bool changed)
     {
-        changed = false;
-        var reply = new List<byte>();
+        var level = (SlcLevel)(flags & LevelBits);
 
-        for (var i = 0; i + 2 < data.Count; i += 3)
+        // Function 0 is about the whole table: DEFAULT resets it, VALUE asks for it.
+        if (function == 0)
         {
-            var function = data[i];
-            var flags = data[i + 1];
-            var value = data[i + 2];
-            var level = (SlcLevel)(flags & LevelBits);
-
-            // Function 0 is about the whole table: DEFAULT resets it, VALUE asks for it.
-            if (function == 0)
+            if (level == SlcLevel.Default)
             {
-                if (level == SlcLevel.Default)
+                ResetToDefaults();
+                changed = true;
+            }
+
+            if (level is SlcLevel.Default or SlcLevel.Value)
+            {
+                reply.AddRange(AllTriplets());
+            }
+
+            return;
+        }
+
+        if (function > MaxFunction)
+        {
+            // A function this side has never heard of is not supported.
+            if (level != SlcLevel.NoSupport) reply.AddRange([function, (byte)SlcLevel.NoSupport, 0]);
+            return;
+        }
+
+        var ours = _current[function];
+        var flushBits = (byte)(flags & (FlushIn | FlushOut));
+
+        if ((flags & Ack) != 0)
+        {
+            // An answer to something this side sent. Take it if it is what was proposed.
+            if (ours.Level == level && ours.Value == value) return;
+
+            // Both sides proposed at once and each acknowledged the other's value. RFC 1184
+            // section 5.5: the server ignores the acknowledgment and the client takes it, so both
+            // end on the client's value.
+            if (isServer && ours.Level == level) return;
+
+            if (level == SlcLevel.NoSupport || ours.Level != SlcLevel.CantChange)
+            {
+                _current[function] = new SlcEntry(level, value, flushBits);
+                changed = true;
+            }
+
+            return;
+        }
+
+        if (ours.Level == level && ours.Value == value && ours.Flags == flushBits)
+        {
+            return;
+        }
+
+        switch (level)
+        {
+            case SlcLevel.Default:
+                _current[function] = _defaults[function];
+                changed = true;
+                Append(reply, function, _current[function], ack: false);
+                break;
+
+            case SlcLevel.NoSupport:
+                _current[function] = new SlcEntry(SlcLevel.NoSupport, 0);
+                changed = true;
+                Append(reply, function, _current[function], ack: true);
+                break;
+
+            default:
+                if (ours.Level == SlcLevel.CantChange && level == SlcLevel.CantChange)
                 {
-                    ResetToDefaults();
-                    changed = true;
-                }
-
-                if (level is SlcLevel.Default or SlcLevel.Value)
-                {
-                    reply.AddRange(AllTriplets());
-                }
-
-                continue;
-            }
-
-            if (function > MaxFunction)
-            {
-                // A function this side has never heard of is not supported.
-                if (level != SlcLevel.NoSupport) reply.AddRange([function, (byte)SlcLevel.NoSupport, 0]);
-                continue;
-            }
-
-            var ours = _current[function];
-            var flushBits = (byte)(flags & (FlushIn | FlushOut));
-
-            if ((flags & Ack) != 0)
-            {
-                // An answer to something this side sent. Take it if it is what was proposed.
-                if (ours.Level == level && ours.Value == value) continue;
-
-                // Both sides proposed at once and each acknowledged the other's value. RFC 1184
-                // section 5.5: the server ignores the acknowledgment and the client takes it, so both
-                // end on the client's value.
-                if (isServer && ours.Level == level) continue;
-
-                if (level == SlcLevel.NoSupport || ours.Level != SlcLevel.CantChange)
-                {
-                    _current[function] = new SlcEntry(level, value, flushBits);
-                    changed = true;
-                }
-
-                continue;
-            }
-
-            if (ours.Level == level && ours.Value == value && ours.Flags == flushBits)
-            {
-                continue;
-            }
-
-            switch (level)
-            {
-                case SlcLevel.Default:
-                    _current[function] = _defaults[function];
+                    // Two fixed values that differ cannot both hold, and repeating ours would loop:
+                    // counter with the lower level, no support.
+                    _current[function] = new SlcEntry(SlcLevel.NoSupport, 0);
                     changed = true;
                     Append(reply, function, _current[function], ack: false);
                     break;
+                }
 
-                case SlcLevel.NoSupport:
-                    _current[function] = new SlcEntry(SlcLevel.NoSupport, 0);
-                    changed = true;
-                    Append(reply, function, _current[function], ack: true);
+                if (ours.Level == SlcLevel.CantChange || _defaults[function].Level == SlcLevel.NoSupport)
+                {
+                    // Refused: say what this side has instead.
+                    Append(reply, function, ours, ack: false);
                     break;
+                }
 
-                default:
-                    if (ours.Level == SlcLevel.CantChange && level == SlcLevel.CantChange)
-                    {
-                        // Two fixed values that differ cannot both hold, and repeating ours would loop:
-                        // counter with the lower level, no support.
-                        _current[function] = new SlcEntry(SlcLevel.NoSupport, 0);
-                        changed = true;
-                        Append(reply, function, _current[function], ack: false);
-                        break;
-                    }
-
-                    if (ours.Level == SlcLevel.CantChange || _defaults[function].Level == SlcLevel.NoSupport)
-                    {
-                        // Refused: say what this side has instead.
-                        Append(reply, function, ours, ack: false);
-                        break;
-                    }
-
-                    _current[function] = new SlcEntry(level, value, flushBits);
-                    changed = true;
-                    Append(reply, function, _current[function], ack: true);
-                    break;
-            }
+                _current[function] = new SlcEntry(level, value, flushBits);
+                changed = true;
+                Append(reply, function, _current[function], ack: true);
+                break;
         }
-
-        return reply;
     }
 
     private static void Append(List<byte> reply, byte function, SlcEntry entry, bool ack)

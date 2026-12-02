@@ -11,12 +11,3 @@ internal interface IOptionNegotiationHandler
 {
     ValueTask OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context);
 }
-
-/// <summary>
-/// A plugin whose subnegotiations <see cref="Machine.RawSubnegotiationModule"/> frames, handed the whole
-/// payload with doubled IACs collapsed.
-/// </summary>
-internal interface IRawSubnegotiationHandler
-{
-    ValueTask OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context);
-}

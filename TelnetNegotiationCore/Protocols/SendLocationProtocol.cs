@@ -17,12 +17,13 @@ namespace TelnetNegotiationCore.Protocols;
 /// <c>IAC SB SNDLOC &lt;location&gt; IAC SE</c>; a client without one answers <c>WONT</c>. The
 /// location is free text, read as ASCII as RFC 779 has it.
 /// </remarks>
-public class SendLocationProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, IRawSubnegotiationHandler
+public class SendLocationProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler
 {
     /// <summary>The option number, 23.</summary>
     public const byte Option = 23;
 
     private readonly OptionStateTracker _state = new(Option);
+    private readonly SubnegotiationBuffer _buffer = new(SubnegotiationBuffer.ShortMessageMaxSize);
     private string? _location;
     private string? _received;
     private Func<string, ValueTask>? _onLocation;
@@ -80,12 +81,16 @@ public class SendLocationProtocol : TelnetProtocolPluginBase, IOptionNegotiation
         }
     }
 
-    async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
+    internal void BeginLocation() => _buffer.Reset();
+
+    internal void AppendLocation(ReadOnlySpan<byte> data) => _buffer.AddRange(data);
+
+    internal async ValueTask CompleteLocationAsync(IProtocolContext context)
     {
         // Only after the client agreed with WILL (RFC 779).
-        if (context.Mode != Interpreters.TelnetInterpreter.TelnetMode.Server || !_state.Remote) return;
+        if (context.Mode != Interpreters.TelnetInterpreter.TelnetMode.Server || !_state.Remote || _buffer.Overflowed) return;
 
-        _received = Encoding.ASCII.GetString(payload);
+        _received = _buffer.GetString(Encoding.ASCII);
         context.Logger.LogDebug("SNDLOC: {Location}", _received);
         if (_onLocation is not null) await _onLocation(_received);
     }
