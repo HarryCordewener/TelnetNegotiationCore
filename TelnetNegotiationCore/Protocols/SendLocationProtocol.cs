@@ -70,8 +70,7 @@ public class SendLocationProtocol : TelnetProtocolPluginBase, IOptionNegotiation
         var server = context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server;
         // A client sends its location; a server receives it. Each refuses the other direction.
         var honour = server ? verb is (byte)Trigger.WILL : verb is (byte)Trigger.DO && _location is not null;
-        var answer = _state.Receive(verb, honour, out var changed);
-        if (answer is not null) await context.SendNegotiationAsync(answer);
+        var changed = await _state.ReceiveAsync(verb, honour, context.SendNegotiationAsync);
         if (!changed) return;
 
         await OnNegotiatedAsync(_state.Local || _state.Remote);

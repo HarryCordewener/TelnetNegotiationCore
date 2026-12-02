@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using TelnetNegotiationCore.Helpers;
+using TelnetNegotiationCore.Machine;
 using TelnetNegotiationCore.Models;
 using TelnetNegotiationCore.Plugins;
 
@@ -113,60 +114,34 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
         return (local, remote);
     }
 
-    private enum SentScan : byte { Data, Iac, Verb, Subnegotiation, SubnegotiationIac }
+    private StatusLedgerMachine? _sent;
 
-    // Where the scan of this side's writes stopped, so a frame split across writes is still read.
-    private SentScan _sentScan;
-    private byte _sentVerb;
+    /// <summary>
+    /// Records the negotiation verbs in a write this side made. Writes come one at a time, under the
+    /// interpreter's write lock.
+    /// </summary>
+    internal async ValueTask NoteSentAsync(ReadOnlyMemory<byte> data)
+    {
+        if (_sent is null)
+        {
+            var context = new StatusLedgerContext { Sent = RecordSent };
+            var machine = new StatusLedgerMachine(context);
+            await machine.StartAsync();
+            _sent = machine;
+        }
 
-    /// <summary>Records the negotiation verbs in a write this side made.</summary>
-    internal void NoteSent(ReadOnlySpan<byte> data)
+        // Most writes are text with no command in them, and the machine would only skip them.
+        if (_sent.IsIn<StatusLedgerData>() && data.Span.IndexOf((byte)Trigger.IAC) < 0) return;
+
+        await _sent.FireAsync(data);
+    }
+
+    private void RecordSent(byte verb, byte option)
     {
         lock (_ledgerLock)
         {
-            if (_sentScan == SentScan.Data && data.IndexOf((byte)Trigger.IAC) < 0) return;
-
-            foreach (var b in data)
-            {
-                switch (_sentScan)
-                {
-                    case SentScan.Data:
-                        if (b == (byte)Trigger.IAC) _sentScan = SentScan.Iac;
-                        break;
-
-                    case SentScan.Iac:
-                        switch (b)
-                        {
-                            case (byte)Trigger.WILL or (byte)Trigger.WONT or (byte)Trigger.DO or (byte)Trigger.DONT:
-                                _sentVerb = b;
-                                _sentScan = SentScan.Verb;
-                                break;
-                            case (byte)Trigger.SB:
-                                _sentScan = SentScan.Subnegotiation;
-                                break;
-                            default:
-                                // IAC IAC, or a two-byte command.
-                                _sentScan = SentScan.Data;
-                                break;
-                        }
-
-                        break;
-
-                    case SentScan.Verb:
-                        if (_sentVerb is (byte)Trigger.WILL or (byte)Trigger.WONT) _lastSentLocal[b] = _sentVerb;
-                        else _lastSentRemote[b] = _sentVerb;
-                        _sentScan = SentScan.Data;
-                        break;
-
-                    case SentScan.Subnegotiation:
-                        if (b == (byte)Trigger.IAC) _sentScan = SentScan.SubnegotiationIac;
-                        break;
-
-                    case SentScan.SubnegotiationIac:
-                        _sentScan = b == (byte)Trigger.SE ? SentScan.Data : SentScan.Subnegotiation;
-                        break;
-                }
-            }
+            if (verb is (byte)Trigger.WILL or (byte)Trigger.WONT) _lastSentLocal[option] = verb;
+            else _lastSentRemote[option] = verb;
         }
     }
 
@@ -189,8 +164,7 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
 
     async ValueTask IOptionNegotiationHandler.OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context)
     {
-        var answer = _state.Receive(verb, honour: true, out var changed);
-        if (answer is not null) await context.SendNegotiationAsync(answer);
+        var changed = await _state.ReceiveAsync(verb, honour: true, context.SendNegotiationAsync);
         if (changed) await OnNegotiatedAsync(_state.Local || _state.Remote);
     }
 

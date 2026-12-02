@@ -28,8 +28,7 @@ internal sealed class ServerOfferedOption(byte option)
         var server = context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server;
         // The server's direction carries the option: a server agrees to DO, a client to WILL.
         var honour = server ? verb == (byte)Trigger.DO : verb == (byte)Trigger.WILL;
-        var answer = _state.Receive(verb, honour, out var changed);
-        if (answer is not null) await context.SendNegotiationAsync(answer);
+        var changed = await _state.ReceiveAsync(verb, honour, context.SendNegotiationAsync);
         return changed;
     }
 

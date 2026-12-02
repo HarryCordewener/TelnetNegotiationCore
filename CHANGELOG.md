@@ -17,9 +17,13 @@ All notable changes to this project will be documented in this file.
   - `ComPortProtocol` (RFC 2217, option 44): client commands and server answers.
   - `ZMPProtocol` (option 93), with the core `zmp.` package answered.
   - `AardwolfProtocol` (option 102) and `ATCPProtocol` (option 200).
+
+  Each option's subnegotiation grammar is a module of the core machine (`StatusModule`,
+  `SendLocationModule`, `ComPortModule`, `ZmpModule`, `AardwolfModule`, `AtcpModule`), and RFC 1143's Q
+  method is `OptionNegotiationMachine`, one per direction of an option.
 - **LINEMODE SLC and FORWARDMASK.** `LineModeProtocol` keeps an SLC table (`SlcTable`, `WithSlc`,
   `OnSlcChanged`), sends it as a client after agreeing to LINEMODE, and answers the peer's triplets as
-  RFC 1184 section 5 lays out. A server sets a forward mask with `RequestForwardMaskAsync`; a client
+  RFC 1184 section 5 lays out; `LineModeModule` reads the triplets. A server sets a forward mask with `RequestForwardMaskAsync`; a client
   agrees and exposes it through `ForwardMask` and `IsForwardCharacter`.
 - **`WebSocketSubprotocolRegistry<TState>`**: the subprotocol registry for handlers that need something from the
   request, such as the client's address or whether it came over TLS. Each factory takes a `TState` and

@@ -653,6 +653,55 @@ public class Telnetlib3OptionTests : BaseTest
 	}
 
 	[Test]
+	public async Task AnAtcpValueKeepsItsSpaces()
+	{
+		var messages = new List<(string, string)>();
+		await using var h = await Client(b => b.AddPlugin(new ATCPProtocol().OnMessage(m => { messages.Add(m); return default; })));
+		await h.SendAsync(IAC, WILL, 200);
+
+		foreach (var b in Sb(200, Ascii("Room.Brief  a b c"))) await h.SendAsync(b);
+
+		await Assert.That(messages.Single()).IsEqualTo(("Room.Brief", " a b c"));
+	}
+
+	[Test]
+	public async Task AZmpCommandSplitAcrossReadsIsOneCommand()
+	{
+		var commands = new List<IReadOnlyList<string>>();
+		await using var h = await Server(b => b.AddPlugin(new ZMPProtocol().OnCommand(c => { commands.Add(c); return default; })));
+		await h.SendAsync(IAC, DO, 93);
+
+		var frame = Sb(93, [.. Ascii("x.say"), 0, .. Ascii("hello"), 0, .. Ascii("world"), 0]);
+		foreach (var b in frame) await h.SendAsync(b);
+
+		await Assert.That(commands.Single()).IsEquivalentTo(new[] { "x.say", "hello", "world" });
+	}
+
+	[Test]
+	public async Task AQueuedEnableGoesOutOnceTheDisableIsAnswered()
+	{
+		var tracker = new TelnetNegotiationCore.Helpers.OptionStateTracker(0);
+		var sent = new List<string>();
+		ValueTask Send(ReadOnlyMemory<byte> f) { sent.Add(Hex(f.ToArray())); return default; }
+
+		await tracker.RequestLocalAsync(true, Send);
+		await tracker.ReceiveAsync(DO, honour: true, Send);
+		await tracker.RequestLocalAsync(false, Send);
+		await tracker.RequestLocalAsync(true, Send);
+		await Assert.That(sent).IsEquivalentTo(new[] { Hex([IAC, WILL, 0]), Hex([IAC, WONT, 0]) });
+
+		// The option counts as off from the WONT on. DONT answers it; the queued WILL goes out and waits.
+		await Assert.That(tracker.Local).IsFalse();
+		await Assert.That(await tracker.ReceiveAsync(DONT, honour: true, Send)).IsFalse();
+		await Assert.That(sent[^1]).IsEqualTo(Hex([IAC, WILL, 0]));
+		await Assert.That(tracker.Local).IsFalse();
+
+		await Assert.That(await tracker.ReceiveAsync(DO, honour: true, Send)).IsTrue();
+		await Assert.That(tracker.Local).IsTrue();
+		await Assert.That(sent).Count().IsEqualTo(3);
+	}
+
+	[Test]
 	public async Task ADoubledIacInAFramedPayloadIsOneByte()
 	{
 		var messages = new List<byte[]>();

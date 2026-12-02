@@ -96,8 +96,7 @@ public class TransmitBinaryProtocol : TelnetProtocolPluginBase, IOptionNegotiati
 
     async ValueTask IOptionNegotiationHandler.OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context)
     {
-        var answer = _state.Receive(verb, _accept, out var changed);
-        if (answer is not null) await context.SendNegotiationAsync(answer);
+        var changed = await _state.ReceiveAsync(verb, _accept, context.SendNegotiationAsync);
         if (changed)
         {
             context.Logger.LogDebug("TRANSMIT-BINARY: local {Local}, remote {Remote}", _state.Local, _state.Remote);

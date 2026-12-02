@@ -160,8 +160,7 @@ public class ComPortProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandl
         var server = context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server;
         // The client carries the option (WILL); the server accepts it (DO) when it can act on it.
         var honour = server ? verb == (byte)Trigger.WILL && _onClientCommand is not null : verb == (byte)Trigger.DO;
-        var answer = _state.Receive(verb, honour, out var changed);
-        if (answer is not null) await context.SendNegotiationAsync(answer);
+        var changed = await _state.ReceiveAsync(verb, honour, context.SendNegotiationAsync);
         if (changed) await OnNegotiatedAsync(IsActive);
     }
 
