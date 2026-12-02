@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`WebSocketSubprotocolRegistry<TState>`**: the subprotocol registry for handlers that need something from the
+  request, such as the client's address or whether it came over TLS. Each factory takes a `TState` and
+  `RunAsync(socket, state)` passes it, so the registry is built once instead of per request, and the library still
+  never sees the HTTP request. `AddTelnet`, `AddTelnetSession`, `AddTelnetBase64`, `AddTelnetSessionBase64` and
+  `ClientWebSocketOptions.AddSubprotocols` take it too. The plain registry is now this one with no state.
+- `AddTelnetSessionBase64`: registers `telnetb64.mudstandards.org` to run an `ITelnetSession`.
+
 - `DeclineHandshakeWhen` on the Pueblo plugin (server): a check on each `PUEBLOCLIENT` line. When it returns true the
   line is consumed and the client is sent no start sequence, so a client that also negotiated MXP (MUSHclient does
   both by default) is not moved into `xch_mode=purehtml`, where it starts a line only at `<BR>`.
@@ -72,6 +79,10 @@ All notable changes to this project will be documented in this file.
   so a suspending firing of the telnet machine stops allocating again.
 
 ### Fixed
+
+- `TelnetConnection.RunAsync`, and a session run by the WebSocket registry, threw a failure closing or disposing
+  the connection in place of the session's own exception, and failed a session that had returned. Those failures
+  are now logged to the interpreter's logger, and the task carries only the session's outcome.
 
 - **TTYPE cycle has a bound** (server). A client that never repeated a name kept the server sending `SEND` and the
   list growing for as long as it liked. `TerminalTypeProtocol.MaxTerminalTypes` (default 16, set with

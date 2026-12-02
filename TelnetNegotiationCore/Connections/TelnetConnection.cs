@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using TelnetNegotiationCore.Builders;
 using TelnetNegotiationCore.Interpreters;
 
@@ -141,7 +142,8 @@ public sealed class TelnetConnection : IAsyncDisposable
 	/// </summary>
 	/// <remarks>
 	/// The session's token is <see cref="Closed"/>. The task completes when the session does, and carries its
-	/// exception.
+	/// exception and no other: a failure closing or disposing the connection afterwards is logged to the interpreter's
+	/// logger instead, so it never replaces what the session threw or fails a session that returned.
 	/// </remarks>
 	public static async Task RunAsync(ITelnetSession session, ITelnetTransport transport, CancellationToken cancellationToken = default)
 	{
@@ -150,16 +152,14 @@ public sealed class TelnetConnection : IAsyncDisposable
 
 		var builder = session.CreateBuilder() ?? throw new InvalidOperationException("The session returned no builder.");
 		var connection = await StartAsync(builder, transport, cancellationToken);
-		await using (connection)
+		try
 		{
-			try
-			{
-				await session.RunAsync(connection, connection.Closed);
-			}
-			finally
-			{
-				await connection.CloseIfOpenAsync();
-			}
+			await session.RunAsync(connection, connection.Closed);
+		}
+		finally
+		{
+			await connection.CloseIfOpenQuietlyAsync();
+			await connection.DisposeQuietlyAsync();
 		}
 	}
 
@@ -209,6 +209,38 @@ public sealed class TelnetConnection : IAsyncDisposable
 	}
 
 	internal ValueTask CloseIfOpenAsync() => Volatile.Read(ref _state) == Open ? CloseAsync() : default;
+
+	/// <summary>
+	/// <see cref="CloseIfOpenAsync"/> for a runner whose session has already finished: a failure is logged, never thrown
+	/// over the session's own outcome. A transport that broke is reported by <see cref="Completion"/> anyway.
+	/// </summary>
+	internal async ValueTask CloseIfOpenQuietlyAsync()
+	{
+		try
+		{
+			await CloseIfOpenAsync();
+		}
+		catch (Exception ex)
+		{
+			Interpreter.Logger.LogWarning(ex, "Closing the connection after its session ended failed.");
+		}
+	}
+
+	/// <summary>
+	/// <see cref="DisposeAsync"/> for a runner whose session has already finished: a failure is logged, never thrown
+	/// over the session's own outcome.
+	/// </summary>
+	internal async ValueTask DisposeQuietlyAsync()
+	{
+		try
+		{
+			await DisposeAsync();
+		}
+		catch (Exception ex)
+		{
+			Interpreter.Logger.LogWarning(ex, "Disposing the connection after its session ended failed.");
+		}
+	}
 
 	/// <summary>
 	/// Stops the read loop and disposes the interpreter. A read loop that failed does not fail this;

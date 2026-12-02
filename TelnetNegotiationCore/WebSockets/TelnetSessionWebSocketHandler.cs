@@ -44,7 +44,7 @@ internal sealed class TelnetSessionWebSocketHandler(Func<ITelnetSession> session
 		}
 		finally
 		{
-			await connection.CloseIfOpenAsync();
+			await connection.CloseIfOpenQuietlyAsync();
 		}
 	}
 
@@ -70,7 +70,7 @@ internal sealed class TelnetSessionWebSocketHandler(Func<ITelnetSession> session
 		}
 		finally
 		{
-			await _connection.DisposeAsync();
+			await _connection.DisposeQuietlyAsync();
 		}
 	}
 
