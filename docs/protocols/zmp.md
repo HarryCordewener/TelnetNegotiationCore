@@ -14,10 +14,17 @@ var zmp = new ZMPProtocol()
         return ValueTask.CompletedTask;
     });
 
-await zmp.SendCommandAsync("color.define", "1", "red", "#ff0000");
-await zmp.PingAsync();
-await zmp.CheckAsync("color.");
+// Later, once the peer has agreed to ZMP:
+if (zmp.IsActive)
+{
+    await zmp.SendCommandAsync("color.define", "1", "red", "#ff0000");
+    await zmp.PingAsync();
+    await zmp.CheckAsync("color.");
+}
 ```
+
+Commands can only be sent once ZMP is on. Until then `SendCommandAsync`, `PingAsync` and `CheckAsync`
+send nothing and return false.
 
 The core `zmp.` package is answered by the plugin:
 
@@ -28,7 +35,7 @@ The core `zmp.` package is answered by the plugin:
 | `zmp.ident <name> <version> <about>` | kept in `PeerIdent` |
 
 `zmp.check` is answered from `WithSupport`: a name ending in a dot is a package and covers every command
-in it, and `zmp.` is always supported. When the option turns on, the plugin sends its own `zmp.ident`
+in it, a package is supported when any registered command is in it, and `zmp.` is always supported. When the option turns on, the plugin sends its own `zmp.ident`
 if `WithIdent` set one. Every command, the core ones included, also goes to `OnCommand`.
 
 Strings are read and written in the connection's current encoding. A string cannot contain NUL.

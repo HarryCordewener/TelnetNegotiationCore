@@ -59,7 +59,7 @@ public class SendLocationProtocol : TelnetProtocolPluginBase, IOptionNegotiation
         {
             context.RegisterInitialNegotiation(async () =>
             {
-                if (_state.RequestRemote(true) is { } frame) await context.SendNegotiationAsync(frame);
+                await _state.RequestRemoteAsync(true, context.SendNegotiationAsync);
             });
         }
     }
@@ -82,7 +82,8 @@ public class SendLocationProtocol : TelnetProtocolPluginBase, IOptionNegotiation
 
     async ValueTask IRawSubnegotiationHandler.OnSubnegotiationAsync(byte option, byte[] payload, IProtocolContext context)
     {
-        if (context.Mode != Interpreters.TelnetInterpreter.TelnetMode.Server) return;
+        // Only after the client agreed with WILL (RFC 779).
+        if (context.Mode != Interpreters.TelnetInterpreter.TelnetMode.Server || !_state.Remote) return;
 
         _received = Encoding.ASCII.GetString(payload);
         context.Logger.LogDebug("SNDLOC: {Location}", _received);

@@ -123,8 +123,11 @@ internal sealed class SlcTableState
     /// Applies a peer's triplets and returns the triplets owed in reply (empty when none are).
     /// </summary>
     /// <param name="data">The SLC payload: function, flags, value, repeated.</param>
+    /// <param name="isServer">
+    /// Whether this side is the server, which settles crossed proposals by keeping its own value.
+    /// </param>
     /// <param name="changed">Whether any entry of this side's table changed.</param>
-    public List<byte> Process(IReadOnlyList<byte> data, out bool changed)
+    public List<byte> Process(IReadOnlyList<byte> data, bool isServer, out bool changed)
     {
         changed = false;
         var reply = new List<byte>();
@@ -167,6 +170,12 @@ internal sealed class SlcTableState
             {
                 // An answer to something this side sent. Take it if it is what was proposed.
                 if (ours.Level == level && ours.Value == value) continue;
+
+                // Both sides proposed at once and each acknowledged the other's value. RFC 1184
+                // section 5.5: the server ignores the acknowledgment and the client takes it, so both
+                // end on the client's value.
+                if (isServer && ours.Level == level) continue;
+
                 if (level == SlcLevel.NoSupport || ours.Level != SlcLevel.CantChange)
                 {
                     _current[function] = new SlcEntry(level, value, flushBits);
@@ -196,6 +205,16 @@ internal sealed class SlcTableState
                     break;
 
                 default:
+                    if (ours.Level == SlcLevel.CantChange && level == SlcLevel.CantChange)
+                    {
+                        // Two fixed values that differ cannot both hold, and repeating ours would loop:
+                        // counter with the lower level, no support.
+                        _current[function] = new SlcEntry(SlcLevel.NoSupport, 0);
+                        changed = true;
+                        Append(reply, function, _current[function], ack: false);
+                        break;
+                    }
+
                     if (ours.Level == SlcLevel.CantChange || _defaults[function].Level == SlcLevel.NoSupport)
                     {
                         // Refused: say what this side has instead.

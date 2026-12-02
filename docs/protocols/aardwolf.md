@@ -7,7 +7,7 @@ offers `WILL 102` when the connection starts and a client agrees with `DO 102`.
 var aardwolf = new AardwolfProtocol()
     .OnMessage((channel, data) =>
     {
-        if (channel == AardwolfProtocol.StatusChannel)
+        if (channel == AardwolfProtocol.StatusChannel && data.Length > 0)
             logger.LogInformation("Player state {State}", data[0]);
         else if (channel == AardwolfProtocol.TickChannel)
             logger.LogInformation("Tick");

@@ -92,7 +92,13 @@ public class LogoutProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
         switch (verb)
         {
             case (byte)Trigger.DO when server:
-                if (_announced) return; // the client agreeing to our announcement
+                if (_announced)
+                {
+                    // The client agreeing to our announcement.
+                    await OnNegotiatedAsync(true);
+                    return;
+                }
+
                 var agree = _onLogoutRequested is not null && await _onLogoutRequested();
                 context.Logger.LogDebug("LOGOUT requested by the client; {Answer}", agree ? "agreeing" : "refusing");
                 if (agree)

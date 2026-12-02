@@ -99,13 +99,13 @@ A server can ask an editing client to send the line early when certain character
 of the mask's first byte is character 0, so `[0x00, 0x24]` selects LF (0x0A) and CR (0x0D):
 
 ```csharp
-// Server: sends DO FORWARDMASK, then the mask once the client answers WILL.
+// Server: sends DO FORWARDMASK with the mask in the same frame.
 await lineMode.RequestForwardMaskAsync([0x00, 0x24]);
 
 // Client: agrees automatically and keeps the mask.
 if (lineMode.IsForwardCharacter(typed)) { /* send the line now */ }
 ```
 
-A client clears the mask when the server sends `DONT FORWARDMASK`. A server refuses a client's
+A client clears the mask when the server sends `DONT FORWARDMASK` or LINEMODE ends. A server refuses a client's
 `DO FORWARDMASK`, since only the client forwards.
 

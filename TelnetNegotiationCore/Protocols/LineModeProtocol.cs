@@ -30,8 +30,9 @@ namespace TelnetNegotiationCore.Protocols;
 /// lines itself; the table tells an application which characters mean what.
 ///
 /// FORWARDMASK: a server asks with <see cref="RequestForwardMaskAsync"/>, which sends
-/// <c>DO FORWARDMASK</c> and, once the client answers <c>WILL</c>, the mask. A client agrees and
-/// keeps the mask in <see cref="ForwardMask"/>; <see cref="IsForwardCharacter"/> reads it.
+/// <c>DO FORWARDMASK</c> with the mask in the same frame (RFC 1184 section 2.3). A client agrees and
+/// keeps the mask in <see cref="ForwardMask"/>; <see cref="IsForwardCharacter"/> reads it. The mask
+/// is forgotten when LINEMODE ends.
 /// </remarks>
 public class LineModeProtocol : TelnetProtocolPluginBase
 {
@@ -100,7 +101,7 @@ public class LineModeProtocol : TelnetProtocolPluginBase
     /// <summary>
     /// Server: asks the client to forward a line whenever one of the characters set in
     /// <paramref name="mask"/> is typed (up to 32 bytes, bit 7 of the first byte being character 0).
-    /// The mask is sent once the client answers <c>WILL FORWARDMASK</c>.
+    /// The mask goes in the <c>DO FORWARDMASK</c> frame itself.
     /// </summary>
     public async ValueTask RequestForwardMaskAsync(byte[] mask)
     {
@@ -111,7 +112,7 @@ public class LineModeProtocol : TelnetProtocolPluginBase
 
         _pendingForwardMask = mask;
         await Context.SendNegotiationAsync(Helpers.SubnegotiationFrame.Build(
-            (byte)Trigger.LINEMODE, (byte)Trigger.DO, FORWARDMASK_OPTION));
+            (byte)Trigger.LINEMODE, (byte)Trigger.DO, [FORWARDMASK_OPTION, .. mask]));
     }
 
     /// <summary>Sends this side's whole SLC table.</summary>
@@ -310,14 +311,27 @@ public class LineModeProtocol : TelnetProtocolPluginBase
 
     #region State Machine Handlers
 
-    private ValueTask SetLineModeStateAsync(bool enabled)
+    private async ValueTask SetLineModeStateAsync(bool enabled)
     {
         if (_lineModeEnabled == enabled)
-            return default(ValueTask);
+            return;
 
         _lineModeEnabled = enabled;
         Context.Logger.LogInformation("Line mode {State}", enabled ? "enabled" : "disabled");
-        return default(ValueTask);
+
+        // A new LINEMODE negotiation starts without a forward mask.
+        if (!enabled)
+        {
+            _pendingForwardMask = null;
+            await ClearForwardMaskAsync();
+        }
+    }
+
+    private async ValueTask ClearForwardMaskAsync()
+    {
+        if (_forwardMask is null) return;
+        _forwardMask = null;
+        if (_onForwardMaskChanged != null) await _onForwardMaskChanged(null);
     }
 
     private async ValueTask OnWillLineModeAsync(IProtocolContext context)
@@ -448,16 +462,12 @@ public class LineModeProtocol : TelnetProtocolPluginBase
         }
         else if (_subnegotiationType == SUBNEG_TYPE_FORWARDMASK)
         {
-            if (Context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Client)
-            {
-                _forwardMask = _buffer.Count == 0 ? null : _buffer.ToArray();
-                context.Logger.LogDebug("Received FORWARDMASK of {Length} bytes", _buffer.Count);
-                if (_onForwardMaskChanged != null) await _onForwardMaskChanged(_forwardMask);
-            }
+            // RFC 1184 carries the mask only inside DO FORWARDMASK; a bare FORWARDMASK frame means nothing.
+            context.Logger.LogDebug("Ignoring a bare FORWARDMASK subnegotiation");
         }
         else if (_subnegotiationType == SUBNEG_TYPE_SLC)
         {
-            var reply = _slc.Process(_buffer, out var changed);
+            var reply = _slc.Process(_buffer, context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server, out var changed);
             context.Logger.LogDebug("Received SLC with {Count} triplets; answering {Reply}", _buffer.Count / 3, reply.Count / 3);
             if (reply.Count > 0) await context.SendNegotiationAsync(SlcFrame(reply));
             if (changed && _onSlcChanged != null) await _onSlcChanged(_slc.Snapshot());
@@ -482,18 +492,23 @@ public class LineModeProtocol : TelnetProtocolPluginBase
         byte? answer = null;
         switch (verb)
         {
+            case (byte)Trigger.DO when client:
+                // IAC SB LINEMODE DO FORWARDMASK mask0 ... mask31 IAC SE
+                _forwardMask = _buffer.Count > 1 ? _buffer.GetRange(1, Math.Min(_buffer.Count - 1, 32)).ToArray() : null;
+                context.Logger.LogDebug("Received FORWARDMASK of {Length} bytes", _forwardMask?.Length ?? 0);
+                answer = (byte)Trigger.WILL;
+                if (_onForwardMaskChanged != null) await _onForwardMaskChanged(_forwardMask);
+                break;
             case (byte)Trigger.DO:
-                answer = client ? (byte)Trigger.WILL : (byte)Trigger.WONT;
+                answer = (byte)Trigger.WONT;
                 break;
             case (byte)Trigger.DONT when client:
-                var had = _forwardMask != null;
-                _forwardMask = null;
                 answer = (byte)Trigger.WONT;
-                if (had && _onForwardMaskChanged != null) await _onForwardMaskChanged(null);
+                await ClearForwardMaskAsync();
                 break;
             case (byte)Trigger.WILL when !client && _pendingForwardMask != null:
-                await context.SendNegotiationAsync(Helpers.SubnegotiationFrame.Build(
-                    (byte)Trigger.LINEMODE, (byte)Trigger.LINEMODE_FORWARDMASK, _pendingForwardMask));
+                // The client took the mask sent with DO.
+                _pendingForwardMask = null;
                 break;
             case (byte)Trigger.WILL:
                 answer = (byte)Trigger.DONT;

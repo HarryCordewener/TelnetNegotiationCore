@@ -77,10 +77,14 @@ public class ZMPProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandler, 
         return this;
     }
 
-    /// <summary>Whether <c>zmp.check</c> for <paramref name="name"/> is answered with <c>zmp.support</c>.</summary>
+    /// <summary>
+    /// Whether <c>zmp.check</c> for <paramref name="name"/> is answered with <c>zmp.support</c>: a
+    /// command is supported when it or its package is, and a package when anything in it is.
+    /// </summary>
     public bool Supports(string name) =>
         _supported.Contains(name)
-        || _supported.Any(p => p.EndsWith(".", StringComparison.Ordinal) && name.StartsWith(p, StringComparison.Ordinal));
+        || _supported.Any(p => p.EndsWith(".", StringComparison.Ordinal) && name.StartsWith(p, StringComparison.Ordinal))
+        || (name.EndsWith(".", StringComparison.Ordinal) && _supported.Any(p => p.StartsWith(name, StringComparison.Ordinal)));
 
     /// <inheritdoc />
     public override void ConfigureStateMachine(IProtocolContext context)

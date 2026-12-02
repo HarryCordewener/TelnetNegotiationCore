@@ -653,6 +653,15 @@ public class RecordingTelnetContext : TelnetCoreContext
         Strings(sb, "Negotiations", Negotiations);
         _newEnvironTrace.Render(sb, "NewEnvironEvents");
         Strings(sb, "PendingText", [PendingText]);
+
+        sb.Append("RawSubnegotiations=");
+        foreach (var (option, payload) in RawSubnegotiations)
+        {
+            sb.Append(option).Append(':').Append(Hex(payload)).Append(',');
+        }
+
+        sb.Append(';');
+
         Octets(sb, "SubNegotiations", SubNegotiations);
         Bytes(sb, "TerminalSpeedReports", TerminalSpeedReports);
         Count(sb, "TerminalSpeedRequests", TerminalSpeedRequests);

@@ -78,8 +78,8 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
         {
             context.RegisterInitialNegotiation(async () =>
             {
-                if (_state.RequestLocal(true) is { } will) await context.SendNegotiationAsync(will);
-                if (_state.RequestRemote(true) is { } doFrame) await context.SendNegotiationAsync(doFrame);
+                await _state.RequestLocalAsync(true, context.SendNegotiationAsync);
+                await _state.RequestRemoteAsync(true, context.SendNegotiationAsync);
             });
         }
     }
@@ -111,32 +111,57 @@ public class StatusProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandle
         return (local, remote);
     }
 
+    private enum SentScan : byte { Data, Iac, Verb, Subnegotiation, SubnegotiationIac }
+
+    // Where the scan of this side's writes stopped, so a frame split across writes is still read.
+    private SentScan _sentScan;
+    private byte _sentVerb;
+
     /// <summary>Records the negotiation verbs in a write this side made.</summary>
     internal void NoteSent(ReadOnlySpan<byte> data)
     {
-        if (data.IndexOf((byte)Trigger.IAC) < 0) return;
-
         lock (_ledgerLock)
         {
-            for (var i = 0; i + 2 < data.Length; i++)
+            if (_sentScan == SentScan.Data && data.IndexOf((byte)Trigger.IAC) < 0) return;
+
+            foreach (var b in data)
             {
-                if (data[i] != (byte)Trigger.IAC) continue;
-                var command = data[i + 1];
-                switch (command)
+                switch (_sentScan)
                 {
-                    case (byte)Trigger.WILL or (byte)Trigger.WONT:
-                        _lastSentLocal[data[i + 2]] = command;
-                        i += 2;
+                    case SentScan.Data:
+                        if (b == (byte)Trigger.IAC) _sentScan = SentScan.Iac;
                         break;
-                    case (byte)Trigger.DO or (byte)Trigger.DONT:
-                        _lastSentRemote[data[i + 2]] = command;
-                        i += 2;
+
+                    case SentScan.Iac:
+                        switch (b)
+                        {
+                            case (byte)Trigger.WILL or (byte)Trigger.WONT or (byte)Trigger.DO or (byte)Trigger.DONT:
+                                _sentVerb = b;
+                                _sentScan = SentScan.Verb;
+                                break;
+                            case (byte)Trigger.SB:
+                                _sentScan = SentScan.Subnegotiation;
+                                break;
+                            default:
+                                // IAC IAC, or a two-byte command.
+                                _sentScan = SentScan.Data;
+                                break;
+                        }
+
                         break;
-                    case (byte)Trigger.SB:
-                        i += 2;
+
+                    case SentScan.Verb:
+                        if (_sentVerb is (byte)Trigger.WILL or (byte)Trigger.WONT) _lastSentLocal[b] = _sentVerb;
+                        else _lastSentRemote[b] = _sentVerb;
+                        _sentScan = SentScan.Data;
                         break;
-                    default:
-                        i++;
+
+                    case SentScan.Subnegotiation:
+                        if (b == (byte)Trigger.IAC) _sentScan = SentScan.SubnegotiationIac;
+                        break;
+
+                    case SentScan.SubnegotiationIac:
+                        _sentScan = b == (byte)Trigger.SE ? SentScan.Data : SentScan.Subnegotiation;
                         break;
                 }
             }

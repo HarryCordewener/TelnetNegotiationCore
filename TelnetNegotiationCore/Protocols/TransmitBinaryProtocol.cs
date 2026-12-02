@@ -81,16 +81,16 @@ public class TransmitBinaryProtocol : TelnetProtocolPluginBase, IOptionNegotiati
     /// <summary>Asks for binary in both directions. Directions already on are left alone.</summary>
     public async ValueTask RequestBinaryAsync()
     {
-        if (_state.RequestLocal(true) is { } will) await Context.SendNegotiationAsync(will);
-        if (_state.RequestRemote(true) is { } doFrame) await Context.SendNegotiationAsync(doFrame);
+        await _state.RequestLocalAsync(true, Context.SendNegotiationAsync);
+        await _state.RequestRemoteAsync(true, Context.SendNegotiationAsync);
     }
 
     /// <summary>Turns binary off in both directions.</summary>
     public async ValueTask EndBinaryAsync()
     {
         var wasOn = _state.Local || _state.Remote;
-        if (_state.RequestLocal(false) is { } wont) await Context.SendNegotiationAsync(wont);
-        if (_state.RequestRemote(false) is { } dont) await Context.SendNegotiationAsync(dont);
+        await _state.RequestLocalAsync(false, Context.SendNegotiationAsync);
+        await _state.RequestRemoteAsync(false, Context.SendNegotiationAsync);
         if (wasOn) await ChangedAsync();
     }
 

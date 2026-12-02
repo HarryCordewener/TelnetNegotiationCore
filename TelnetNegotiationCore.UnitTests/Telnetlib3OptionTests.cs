@@ -133,6 +133,23 @@ public class Telnetlib3OptionTests : BaseTest
 	}
 
 	[Test]
+	public async Task TimingMarksBeyondTheLimitAreNotSent()
+	{
+		var plugin = new TimingMarkProtocol();
+		await using var h = await Server(b => b.AddPlugin(plugin));
+
+		for (var i = 0; i < TimingMarkProtocol.MaxOutstandingMarks; i++)
+		{
+			await Assert.That(await plugin.SendTimingMarkAsync()).IsTrue();
+		}
+
+		h.ClearSent();
+		await Assert.That(await plugin.SendTimingMarkAsync()).IsFalse();
+		await Assert.That(h.Sent).IsEmpty();
+		await Assert.That(plugin.OutstandingMarks).IsEqualTo(TimingMarkProtocol.MaxOutstandingMarks);
+	}
+
+	[Test]
 	public async Task AnUnsolicitedWillTimingMarkIsRefused()
 	{
 		await using var h = await Server(b => b.AddPlugin<TimingMarkProtocol>());
@@ -195,6 +212,55 @@ public class Telnetlib3OptionTests : BaseTest
 		await Assert.That(Has(h.Sent, IAC, WONT, 0) && Has(h.Sent, IAC, DONT, 0)).IsTrue().Because(Hex(h.Sent));
 	}
 
+	[Test]
+	public async Task EndingBinaryBeforeThePeerAgreesIsKeptAndSentAfterwards()
+	{
+		var plugin = new TransmitBinaryProtocol();
+		await using var h = await Client(b => b.AddPlugin(plugin));
+
+		await plugin.RequestBinaryAsync();
+		await plugin.EndBinaryAsync();
+		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex([IAC, WILL, 0, IAC, DO, 0]));
+
+		// The peer agrees to the first request; the queued disable goes out instead of binary staying on.
+		h.ClearSent();
+		await h.SendAsync(IAC, DO, 0, IAC, WILL, 0);
+		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex([IAC, WONT, 0, IAC, DONT, 0]));
+		await Assert.That(plugin.IsLocalBinary || plugin.IsRemoteBinary).IsFalse();
+
+		h.ClearSent();
+		await h.SendAsync(IAC, DONT, 0, IAC, WONT, 0);
+		await Assert.That(h.Sent).IsEmpty().Because(Hex(h.Sent));
+	}
+
+	[Test]
+	public async Task APositiveAnswerToADisableDoesNotTurnBinaryOn()
+	{
+		var plugin = new TransmitBinaryProtocol();
+		await using var h = await Client(b => b.AddPlugin(plugin));
+		await h.SendAsync(IAC, DO, 0);
+		await plugin.EndBinaryAsync();
+		h.ClearSent();
+
+		await h.SendAsync(IAC, DO, 0);
+
+		await Assert.That(plugin.IsLocalBinary).IsFalse();
+		await Assert.That(h.Sent).IsEmpty().Because(Hex(h.Sent));
+	}
+
+	[Test]
+	public async Task AFailedRequestIsNotLeftOutstanding()
+	{
+		var tracker = new TelnetNegotiationCore.Helpers.OptionStateTracker(0);
+
+		await Assert.That(async () => await tracker.RequestLocalAsync(true, _ => throw new InvalidOperationException()))
+			.Throws<InvalidOperationException>();
+
+		byte[] sent = null;
+		await tracker.RequestLocalAsync(true, f => { sent = f.ToArray(); return default; });
+		await Assert.That(Hex(sent)).IsEqualTo(Hex([IAC, WILL, 0]));
+	}
+
 	// ---------------------------------------------------------------------------------------------
 	// LOGOUT
 	// ---------------------------------------------------------------------------------------------
@@ -255,6 +321,19 @@ public class Telnetlib3OptionTests : BaseTest
 		await Assert.That(answered == true).IsTrue();
 	}
 
+	[Test]
+	public async Task AServerAnnouncingLogoutIsNegotiatedOnceTheClientAgrees()
+	{
+		var plugin = new LogoutProtocol();
+		await using var h = await Server(b => b.AddPlugin(plugin));
+
+		await plugin.AnnounceLogoutAsync();
+		await h.SendAsync(IAC, DO, 18);
+
+		await Assert.That(plugin.IsNegotiated).IsTrue();
+		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex([IAC, WILL, 18]));
+	}
+
 	// ---------------------------------------------------------------------------------------------
 	// STATUS
 	// ---------------------------------------------------------------------------------------------
@@ -272,6 +351,21 @@ public class Telnetlib3OptionTests : BaseTest
 		await h.SendAsync(Sb(5, 1));
 
 		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Sb(5, 0, WILL, 5, WILL, 201, DO, 31)));
+	}
+
+	[Test]
+	public async Task StatusReadsANegotiationSplitAcrossWrites()
+	{
+		var plugin = new StatusProtocol();
+		await using var h = await Server(b => b.AddPlugin(plugin));
+		await h.SendAsync(IAC, DO, 1);
+		await h.Interpreter.WriteToNetworkAsync(new byte[] { IAC, WILL, 1 });
+		await Assert.That(plugin.CurrentOptions().Local).Contains((byte)1);
+
+		await h.Interpreter.WriteToNetworkAsync(new byte[] { IAC, WONT });
+		await h.Interpreter.WriteToNetworkAsync(new byte[] { 1 });
+
+		await Assert.That(plugin.CurrentOptions().Local).DoesNotContain((byte)1);
 	}
 
 	[Test]
@@ -329,6 +423,17 @@ public class Telnetlib3OptionTests : BaseTest
 	}
 
 	[Test]
+	public async Task AServerIgnoresALocationTheClientRefusedToSend()
+	{
+		var plugin = new SendLocationProtocol();
+		await using var h = await Server(b => b.AddPlugin(plugin));
+
+		await h.SendAsync([IAC, WONT, 23, .. Sb(23, Ascii("nowhere"))]);
+
+		await Assert.That(plugin.Location).IsNull();
+	}
+
+	[Test]
 	public async Task AClientSendsItsLocationOnlyWhenItHasOne()
 	{
 		await using (var with = await Client(b => b.AddPlugin(new SendLocationProtocol().WithLocation("home"))))
@@ -376,6 +481,17 @@ public class Telnetlib3OptionTests : BaseTest
 
 		await h.SendAsync(Sb(93, Ascii("my.cmd\0arg")));
 		await Assert.That(commands.Last()).IsEquivalentTo(new[] { "my.cmd", "arg" });
+	}
+
+	[Test]
+	public async Task AZmpPackageIsSupportedWhenACommandInItIs()
+	{
+		var zmp = new ZMPProtocol().WithSupport("color.define");
+
+		await Assert.That(zmp.Supports("color.")).IsTrue();
+		await Assert.That(zmp.Supports("color.define")).IsTrue();
+		await Assert.That(zmp.Supports("color.undefine")).IsFalse();
+		await Assert.That(zmp.Supports("subwindow.")).IsFalse();
 	}
 
 	[Test]
@@ -603,6 +719,54 @@ public class Telnetlib3OptionTests : BaseTest
 	}
 
 	[Test]
+	public async Task TwoFixedSlcValuesThatDifferEndInNoSupport()
+	{
+		var plugin = new LineModeProtocol().WithSlc(SlcFunction.EraseCharacter, 0x7F, SlcLevel.CantChange);
+		await using var h = await Server(b => b.AddPlugin(plugin));
+		await h.SendAsync(IAC, WILL, 34);
+		h.ClearSent();
+
+		await h.SendAsync(Slc(10, 1, 0x08));
+		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Slc(10, 0, 0)));
+
+		h.ClearSent();
+		await h.SendAsync(Slc(10, 0 | 0x80, 0));
+		await Assert.That(h.Sent).IsEmpty().Because(Hex(h.Sent));
+		await Assert.That(plugin.SlcTable[SlcFunction.EraseCharacter].Level).IsEqualTo(SlcLevel.NoSupport);
+	}
+
+	[Test]
+	[Arguments(true, (byte)0x7F)]
+	[Arguments(false, (byte)0x08)]
+	public async Task CrossedSlcAcknowledgmentsSettleOnTheClientsValue(bool server, byte expected)
+	{
+		var plugin = new LineModeProtocol();
+		await using var h = server ? await Server(b => b.AddPlugin(plugin)) : await Client(b => b.AddPlugin(plugin));
+		await h.SendAsync(IAC, server ? WILL : DO, 34);
+
+		// This side holds 0x7F; the peer's proposal of 0x08 crossed ours and comes back acknowledged.
+		await h.SendAsync(Slc(10, 2 | 0x80, 0x08));
+
+		await Assert.That(plugin.SlcTable[SlcFunction.EraseCharacter].Value).IsEqualTo(expected);
+	}
+
+	[Test]
+	public async Task TheForwardMaskIsForgottenWhenLineModeEnds()
+	{
+		byte[] last = [1];
+		var plugin = new LineModeProtocol().OnForwardMaskChanged(m => { last = m; return default; });
+		await using var h = await Client(b => b.AddPlugin(plugin));
+		await h.SendAsync(IAC, DO, 34);
+		await h.SendAsync(Sb(34, DO, 2, 0x00, 0x24));
+		await Assert.That(plugin.IsForwardCharacter(0x0A)).IsTrue();
+
+		await h.SendAsync(IAC, DONT, 34);
+
+		await Assert.That(plugin.ForwardMask).IsNull();
+		await Assert.That(last).IsNull();
+	}
+
+	[Test]
 	public async Task SlcDefaultResetsTheTableAndSendsIt()
 	{
 		var plugin = new LineModeProtocol();
@@ -639,11 +803,11 @@ public class Telnetlib3OptionTests : BaseTest
 
 		byte[] mask = [0x00, 0x24];
 		await plugin.RequestForwardMaskAsync(mask);
-		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Sb(34, DO, 2)));
+		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Sb(34, DO, 2, 0x00, 0x24)));
 
 		h.ClearSent();
 		await h.SendAsync(Sb(34, WILL, 2));
-		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Sb(34, 2, 0x00, 0x24)));
+		await Assert.That(h.Sent).IsEmpty();
 	}
 
 	[Test]
@@ -654,11 +818,9 @@ public class Telnetlib3OptionTests : BaseTest
 		await h.SendAsync(IAC, DO, 34);
 		h.ClearSent();
 
-		await h.SendAsync(Sb(34, DO, 2));
-		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Sb(34, WILL, 2)));
-
 		// Bits for 0x0A (LF) and 0x0D (CR): byte 1, bits 0x20 and 0x04.
-		await h.SendAsync(Sb(34, 2, 0x00, 0x24));
+		await h.SendAsync(Sb(34, DO, 2, 0x00, 0x24));
+		await Assert.That(Hex(h.Sent)).IsEqualTo(Hex(Sb(34, WILL, 2)));
 		await Assert.That(plugin.IsForwardCharacter(0x0A)).IsTrue();
 		await Assert.That(plugin.IsForwardCharacter(0x0D)).IsTrue();
 		await Assert.That(plugin.IsForwardCharacter((byte)'a')).IsFalse();

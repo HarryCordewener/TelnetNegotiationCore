@@ -30,14 +30,14 @@ public class TimingMarkProtocol : TelnetProtocolPluginBase, IOptionNegotiationHa
     /// <summary>The option number, 6.</summary>
     public const byte Option = 6;
 
-    /// <summary>How many marks may wait for an answer at once. Older ones are dropped beyond this.</summary>
+    /// <summary>How many marks may wait for an answer at once. <see cref="SendTimingMarkAsync"/> sends nothing beyond this.</summary>
     public const int MaxOutstandingMarks = 64;
 
     private static readonly byte[] s_will = [(byte)Trigger.IAC, (byte)Trigger.WILL, Option];
     private static readonly byte[] s_do = [(byte)Trigger.IAC, (byte)Trigger.DO, Option];
     private static readonly byte[] s_dont = [(byte)Trigger.IAC, (byte)Trigger.DONT, Option];
 
-    private readonly Queue<long> _outstanding = new();
+    private readonly LinkedList<long> _outstanding = new();
     private Func<TimeSpan, bool, ValueTask>? _onTimingMark;
     private Func<ValueTask>? _onTimingMarkRequested;
 
@@ -71,15 +71,36 @@ public class TimingMarkProtocol : TelnetProtocolPluginBase, IOptionNegotiationHa
     }
 
     /// <summary>Sends <c>DO TM</c>. The answer is reported through <see cref="OnTimingMark"/>.</summary>
-    public async ValueTask SendTimingMarkAsync()
+    /// <returns>
+    /// False, and nothing is sent, when <see cref="MaxOutstandingMarks"/> marks are already unanswered:
+    /// answers are matched to marks in order, so none can be dropped.
+    /// </returns>
+    public async ValueTask<bool> SendTimingMarkAsync()
     {
+        LinkedListNode<long> mark;
         lock (_outstanding)
         {
-            if (_outstanding.Count == MaxOutstandingMarks) _outstanding.Dequeue();
-            _outstanding.Enqueue(Stopwatch.GetTimestamp());
+            if (_outstanding.Count >= MaxOutstandingMarks) return false;
+            // Queued before sending, since the answer can arrive before the send returns.
+            mark = _outstanding.AddLast(Stopwatch.GetTimestamp());
         }
 
-        await Context.SendNegotiationAsync(s_do);
+        try
+        {
+            await Context.SendNegotiationAsync(s_do);
+        }
+        catch
+        {
+            // The peer never got this mark, so no answer will come for it.
+            lock (_outstanding)
+            {
+                if (mark.List is not null) _outstanding.Remove(mark);
+            }
+
+            throw;
+        }
+
+        return true;
     }
 
     async ValueTask IOptionNegotiationHandler.OnPeerNegotiatedAsync(byte verb, byte option, IProtocolContext context)
@@ -96,7 +117,11 @@ public class TimingMarkProtocol : TelnetProtocolPluginBase, IOptionNegotiationHa
                 long? sent = null;
                 lock (_outstanding)
                 {
-                    if (_outstanding.Count > 0) sent = _outstanding.Dequeue();
+                    if (_outstanding.First is { } first)
+                    {
+                        sent = first.Value;
+                        _outstanding.RemoveFirst();
+                    }
                 }
 
                 if (sent is null)

@@ -19,7 +19,7 @@ internal sealed class ServerOfferedOption(byte option)
 
     public async ValueTask OfferAsync(IProtocolContext context)
     {
-        if (_state.RequestLocal(true) is { } will) await context.SendNegotiationAsync(will);
+        await _state.RequestLocalAsync(true, context.SendNegotiationAsync);
     }
 
     /// <summary>Answers a verb. Returns true when the option just turned on or off.</summary>

@@ -111,7 +111,7 @@ public class ComPortProtocol : TelnetProtocolPluginBase, IOptionNegotiationHandl
         {
             context.RegisterInitialNegotiation(async () =>
             {
-                if (_state.RequestLocal(true) is { } will) await context.SendNegotiationAsync(will);
+                await _state.RequestLocalAsync(true, context.SendNegotiationAsync);
             });
         }
     }

@@ -21,7 +21,7 @@ await timingMark.SendTimingMarkAsync();   // IAC DO TM
   goes out after everything that came before it. `OnTimingMarkRequested` is called after each one.
 - `SendTimingMarkAsync()` sends `DO TM` and reports the round trip when `WILL` or `WONT` comes back.
   RFC 860 lets a peer that does not support the option refuse it, and the refusal marks the point just
-  as well. Up to 64 marks can be outstanding.
+  as well. Up to 64 marks can be outstanding; beyond that it sends nothing and returns false.
 - An unsolicited `WILL TM` is refused with `DONT TM`.
 
 The option is never left on: a second `DO TM` gets a second answer. For keeping an idle connection
