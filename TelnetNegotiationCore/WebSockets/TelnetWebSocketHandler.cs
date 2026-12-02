@@ -277,6 +277,22 @@ public static class TelnetWebSocketRegistryExtensions
 	}
 
 	/// <summary>
+	/// Registers <c>telnetb64.mudstandards.org</c> to run <paramref name="sessionFactory"/>'s session on each connection.
+	/// The proposal advises against it; register it after <see cref="AddTelnetSession(WebSocketSubprotocolRegistry, Func{ITelnetSession}, bool)"/>
+	/// so the plain stream is preferred.
+	/// </summary>
+	public static WebSocketSubprotocolRegistry AddTelnetSessionBase64(
+		this WebSocketSubprotocolRegistry registry,
+		Func<ITelnetSession> sessionFactory)
+	{
+		if (registry is null) throw new ArgumentNullException(nameof(registry));
+		if (sessionFactory is null) throw new ArgumentNullException(nameof(sessionFactory));
+
+		return registry.Add(MudWebSocketSubprotocols.TelnetBase64,
+			() => TelnetWebSocketHandler.ForSession(sessionFactory, base64: true));
+	}
+
+	/// <summary>
 	/// Registers <c>telnetb64.mudstandards.org</c>. The proposal advises against it; register it only for clients
 	/// that need it, and after <see cref="AddTelnet"/> so the plain stream is preferred.
 	/// </summary>
@@ -290,5 +306,85 @@ public static class TelnetWebSocketRegistryExtensions
 
 		return registry.Add(MudWebSocketSubprotocols.TelnetBase64,
 			() => new TelnetWebSocketHandler(builderFactory, onConnected, base64: true));
+	}
+
+	/// <summary>
+	/// Registers <c>telnet.mudstandards.org</c> and its alias <c>telnet</c>, building each connection's interpreter from
+	/// that connection's state. See <see cref="AddTelnet"/>.
+	/// </summary>
+	/// <param name="registry">The registry.</param>
+	/// <param name="builderFactory">Returns a configured builder for one connection, given its state.</param>
+	/// <param name="onConnected">Called with each connection's interpreter once it is built.</param>
+	/// <param name="acceptNoSubprotocol">Also run telnet for a client that offers no subprotocol.</param>
+	public static WebSocketSubprotocolRegistry<TState> AddTelnet<TState>(
+		this WebSocketSubprotocolRegistry<TState> registry,
+		Func<TState, TelnetInterpreterBuilder> builderFactory,
+		Func<TelnetInterpreter, MudWebSocketConnection, ValueTask>? onConnected = null,
+		bool acceptNoSubprotocol = false)
+	{
+		if (registry is null) throw new ArgumentNullException(nameof(registry));
+		if (builderFactory is null) throw new ArgumentNullException(nameof(builderFactory));
+
+		Func<TState, IWebSocketSubprotocolHandler> factory =
+			state => new TelnetWebSocketHandler(() => builderFactory(state), onConnected);
+		registry.Add([MudWebSocketSubprotocols.Telnet, MudWebSocketSubprotocols.TelnetAlias], factory);
+		if (acceptNoSubprotocol) registry.WithFallback(factory);
+		return registry;
+	}
+
+	/// <summary>
+	/// Registers <c>telnet.mudstandards.org</c> and its alias <c>telnet</c> to run a session made from each
+	/// connection's state: the same <see cref="ITelnetSession"/> a TCP connection runs, holding what the application
+	/// knows about the client.
+	/// </summary>
+	/// <remarks>See <see cref="AddTelnetSession(WebSocketSubprotocolRegistry, Func{ITelnetSession}, bool)"/>.</remarks>
+	/// <param name="registry">The registry.</param>
+	/// <param name="sessionFactory">Makes the session for one connection from its state. Called once per connection.</param>
+	/// <param name="acceptNoSubprotocol">Also run it for a client that offers no subprotocol.</param>
+	public static WebSocketSubprotocolRegistry<TState> AddTelnetSession<TState>(
+		this WebSocketSubprotocolRegistry<TState> registry,
+		Func<TState, ITelnetSession> sessionFactory,
+		bool acceptNoSubprotocol = false)
+	{
+		if (registry is null) throw new ArgumentNullException(nameof(registry));
+		if (sessionFactory is null) throw new ArgumentNullException(nameof(sessionFactory));
+
+		Func<TState, IWebSocketSubprotocolHandler> factory =
+			state => TelnetWebSocketHandler.ForSession(() => sessionFactory(state));
+		registry.Add([MudWebSocketSubprotocols.Telnet, MudWebSocketSubprotocols.TelnetAlias], factory);
+		if (acceptNoSubprotocol) registry.WithFallback(factory);
+		return registry;
+	}
+
+	/// <summary>
+	/// Registers <c>telnetb64.mudstandards.org</c> to run a session made from each connection's state. The proposal
+	/// advises against it; register it after <see cref="AddTelnetSession{TState}(WebSocketSubprotocolRegistry{TState}, Func{TState, ITelnetSession}, bool)"/>
+	/// so the plain stream is preferred.
+	/// </summary>
+	public static WebSocketSubprotocolRegistry<TState> AddTelnetSessionBase64<TState>(
+		this WebSocketSubprotocolRegistry<TState> registry,
+		Func<TState, ITelnetSession> sessionFactory)
+	{
+		if (registry is null) throw new ArgumentNullException(nameof(registry));
+		if (sessionFactory is null) throw new ArgumentNullException(nameof(sessionFactory));
+
+		return registry.Add(MudWebSocketSubprotocols.TelnetBase64,
+			state => TelnetWebSocketHandler.ForSession(() => sessionFactory(state), base64: true));
+	}
+
+	/// <summary>
+	/// Registers <c>telnetb64.mudstandards.org</c>, building each connection's interpreter from its state. See
+	/// <see cref="AddTelnetBase64"/>.
+	/// </summary>
+	public static WebSocketSubprotocolRegistry<TState> AddTelnetBase64<TState>(
+		this WebSocketSubprotocolRegistry<TState> registry,
+		Func<TState, TelnetInterpreterBuilder> builderFactory,
+		Func<TelnetInterpreter, MudWebSocketConnection, ValueTask>? onConnected = null)
+	{
+		if (registry is null) throw new ArgumentNullException(nameof(registry));
+		if (builderFactory is null) throw new ArgumentNullException(nameof(builderFactory));
+
+		return registry.Add(MudWebSocketSubprotocols.TelnetBase64,
+			state => new TelnetWebSocketHandler(() => builderFactory(state), onConnected, base64: true));
 	}
 }

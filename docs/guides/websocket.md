@@ -99,6 +99,9 @@ app.Map("/ws", async (HttpContext ctx) =>
   offering alone, for a `ClientWebSocket` you connect yourself.
 - `AddTelnetSession` registers the telnet names to run an `ITelnetSession`, the same object a TCP connection
   runs; see [Connections and sessions](sessions.md).
+- `WebSocketSubprotocolRegistry<TState>` is the same registry for handlers that need something from the request:
+  each factory takes a `TState`, and `RunAsync(socket, state)` passes it. The library never sees the request
+  itself.
 
 ## Writing a subprotocol handler
 
