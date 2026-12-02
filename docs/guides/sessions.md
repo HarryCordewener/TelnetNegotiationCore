@@ -133,18 +133,45 @@ app.Map("/telnet", async (HttpContext ctx) =>
 });
 ```
 
-Where the endpoint serves several subprotocols, register the session on the registry instead:
+Where the endpoint serves several subprotocols, register the session on a registry instead. A session that needs
+something from the request (its address, say) goes on a `WebSocketSubprotocolRegistry<TState>`: build it once, and
+pass each request's state to `RunAsync`.
 
 ```csharp
-registry.AddTelnetSession(() => new PlayerSession(factory, address), acceptNoSubprotocol: true);
-// or, for a session that needs no state of its own:
+record Client(string Address);
+
+var registry = new WebSocketSubprotocolRegistry<Client>()
+    .AddTelnetSession(client => new PlayerSession(factory, client.Address), acceptNoSubprotocol: true)
+    .AddTelnetSessionBase64(client => new PlayerSession(factory, client.Address));
+
+app.Map("/telnet", async (HttpContext ctx) =>
+{
+    var offered = ctx.WebSockets.WebSocketRequestedProtocols;
+    var chosen = registry.Select(offered);
+    if (!ctx.WebSockets.IsWebSocketRequest || (chosen is null && offered.Count > 0))
+    {
+        ctx.Response.StatusCode = 400;
+        return;
+    }
+
+    using var socket = await ctx.WebSockets.AcceptWebSocketAsync(chosen);
+    await registry.RunAsync(socket, new Client(ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+        ctx.RequestAborted);
+});
+```
+
+A session that needs no state of its own goes on the plain `WebSocketSubprotocolRegistry`:
+
+```csharp
 registry.AddTelnetSession(() => factory.CreateBuilder().AddDefaultMUDProtocols(),
     async (connection, ct) => await connection.Completion);
 ```
 
-The registry's factory takes no arguments, so a session that needs the request (its address, say) builds the
-registry per request, or calls `TelnetConnection.RunAsync` itself as above. `TelnetWebSocketHandler.ForSession`
-makes the handler for any other name, `telnetb64.mudstandards.org` for one.
+`TelnetWebSocketHandler.ForSession` makes the handler for any other name.
+
+`TelnetConnection.RunAsync` and the registry's sessions throw what the session threw and nothing else. A failure
+closing or disposing the connection once the session has finished is logged to the interpreter's logger, so it
+never hides the session's own exception or fails a session that returned.
 
 Connection metadata (the client's address behind a proxy, whether it came over TLS) stays with your application:
 it comes from the HTTP or socket layer, which this library never touches.

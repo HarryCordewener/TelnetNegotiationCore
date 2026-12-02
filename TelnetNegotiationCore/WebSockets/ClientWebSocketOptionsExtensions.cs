@@ -21,6 +21,15 @@ public static class ClientWebSocketOptionsExtensions
 		foreach (var name in registry.Names) options.AddSubProtocol(name);
 		return options;
 	}
+
+	/// <inheritdoc cref="AddSubprotocols(ClientWebSocketOptions, WebSocketSubprotocolRegistry)"/>
+	public static ClientWebSocketOptions AddSubprotocols<TState>(this ClientWebSocketOptions options, WebSocketSubprotocolRegistry<TState> registry)
+	{
+		if (options is null) throw new ArgumentNullException(nameof(options));
+		if (registry is null) throw new ArgumentNullException(nameof(registry));
+		foreach (var name in registry.Names) options.AddSubProtocol(name);
+		return options;
+	}
 }
 
 /// <summary>

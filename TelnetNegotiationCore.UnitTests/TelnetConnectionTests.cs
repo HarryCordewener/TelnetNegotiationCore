@@ -554,6 +554,91 @@ public class TelnetConnectionTests : BaseTest
 		await Assert.That(refused!.ParamName).IsEqualTo("socket");
 	}
 
+	[Test]
+	public async Task AFailedCloseDoesNotReplaceTheSessionsException()
+	{
+		var wire = new PipeWire();
+		var session = TelnetSession.Create(ServerBuilder, (_, _) => throw new InvalidOperationException("session failed"));
+
+		var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => TelnetConnection.RunAsync(session,
+			TelnetTransport.Pipe(wire.Server, () => throw new System.IO.IOException("close failed"))));
+
+		await Assert.That(thrown!.Message).IsEqualTo("session failed");
+	}
+
+	[Test]
+	public async Task AFailedCloseAfterTheSessionReturnedIsNotThrown()
+	{
+		var wire = new PipeWire();
+		var closes = 0;
+		var session = TelnetSession.Create(ServerBuilder, (_, _) => Task.CompletedTask);
+
+		await TelnetConnection.RunAsync(session, TelnetTransport.Pipe(wire.Server, () =>
+		{
+			closes++;
+			throw new System.IO.IOException("close failed");
+		})).WaitAsync(TimeSpan.FromSeconds(5));
+
+		// The close was tried; its failure went to the logger.
+		await Assert.That(closes).IsEqualTo(1);
+	}
+
+	[Test]
+	public async Task AStatefulRegistryHandsEachConnectionItsOwnState()
+	{
+		var seen = new ConcurrentQueue<string>();
+		var registry = new WebSocketSubprotocolRegistry<string>()
+			.AddTelnetSession(state => TelnetSession.Create(ServerBuilder, (_, _) =>
+			{
+				seen.Enqueue("telnet:" + state);
+				return Task.CompletedTask;
+			}), acceptNoSubprotocol: true)
+			.AddTelnetSessionBase64(state => TelnetSession.Create(ServerBuilder, (_, _) =>
+			{
+				seen.Enqueue("base64:" + state);
+				return Task.CompletedTask;
+			}));
+
+		await Assert.That(registry.Names).IsEquivalentTo(new[]
+		{
+			MudWebSocketSubprotocols.Telnet, MudWebSocketSubprotocols.TelnetAlias, MudWebSocketSubprotocols.TelnetBase64,
+		});
+		await Assert.That(registry.HasFallback).IsTrue();
+		await Assert.That(registry.Select(["TELNETB64.mudstandards.org", "telnet"])).IsEqualTo("telnet");
+
+		foreach (var (subprotocol, state) in new[]
+		         {
+			         (MudWebSocketSubprotocols.TelnetAlias, "10.0.0.1"),
+			         (MudWebSocketSubprotocols.TelnetBase64, "10.0.0.2"),
+			         ((string?)null, "10.0.0.3"),
+		         })
+		{
+			var (serverSocket, clientSocket) = WebSocketPair.Create(subprotocol);
+			var run = registry.RunAsync(serverSocket, state);
+
+			// Each session returns at once, and the socket is closed with 1000.
+			await Assert.That(await ReceiveCloseAsync(clientSocket)).IsEqualTo(WebSocketCloseStatus.NormalClosure);
+			await clientSocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+			await run.WaitAsync(TimeSpan.FromSeconds(5));
+		}
+
+		await Assert.That(seen).IsEquivalentTo(new[] { "telnet:10.0.0.1", "base64:10.0.0.2", "telnet:10.0.0.3" });
+	}
+
+	[Test]
+	public async Task AStatefulRegistryClosesASocketItHasNoHandlerFor()
+	{
+		var registry = new WebSocketSubprotocolRegistry<int>()
+			.AddTelnet(_ => ServerBuilder());
+		var (serverSocket, clientSocket) = WebSocketPair.Create(null);
+
+		var run = registry.RunAsync(serverSocket, 7);
+
+		await Assert.That(await ReceiveCloseAsync(clientSocket)).IsEqualTo(WebSocketCloseStatus.ProtocolError);
+		await clientSocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+		await run.WaitAsync(TimeSpan.FromSeconds(5));
+	}
+
 	/// <summary>A server session that waits for the client's GMCP hello, keeps it, and returns.</summary>
 	private sealed class GmcpSession : ITelnetSession
 	{

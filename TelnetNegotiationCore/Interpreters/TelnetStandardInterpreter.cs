@@ -360,6 +360,9 @@ public partial class TelnetInterpreter : IAsyncDisposable
     private readonly ILogger _logger;
     private readonly IDisposable? _loggerScope;
 
+    /// <summary>The logger this interpreter was built with, for the connection that runs it.</summary>
+    internal ILogger Logger => _logger;
+
     public enum TelnetMode
     {
         Error = 0,

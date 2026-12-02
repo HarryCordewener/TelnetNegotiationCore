@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Net.WebSockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +15,11 @@ namespace TelnetNegotiationCore.WebSockets;
 /// and then calls <see cref="RunAsync(WebSocket, CancellationToken)"/>. A client adds <see cref="Names"/> to its
 /// <c>ClientWebSocketOptions</c> (<see cref="ClientWebSocketOptionsExtensions.AddSubprotocols"/>), connects, and
 /// calls the same <c>RunAsync</c>.
+/// </para>
+/// <para>
+/// A handler that needs something from the request (the client's address, say) is registered on a
+/// <see cref="WebSocketSubprotocolRegistry{TState}"/> instead, which passes a value of the application's choosing to
+/// each connection's factory.
 /// </para>
 /// <example>
 /// <code>
@@ -36,11 +40,13 @@ namespace TelnetNegotiationCore.WebSockets;
 /// </remarks>
 public sealed class WebSocketSubprotocolRegistry
 {
-	private readonly List<(string Name, Func<IWebSocketSubprotocolHandler> Factory)> _entries = new();
-	private Func<IWebSocketSubprotocolHandler>? _fallback;
+	// The stateless registry is the stateful one with nothing to pass.
+	private readonly WebSocketSubprotocolRegistry<NoState> _inner = new();
+
+	private readonly struct NoState { }
 
 	/// <summary>Every registered name, in order of preference.</summary>
-	public IReadOnlyList<string> Names => _entries.Select(e => e.Name).ToArray();
+	public IReadOnlyList<string> Names => _inner.Names;
 
 	/// <summary>
 	/// Registers <paramref name="name"/>. Names registered earlier are preferred when a client offers several.
@@ -53,13 +59,8 @@ public sealed class WebSocketSubprotocolRegistry
 	/// </exception>
 	public WebSocketSubprotocolRegistry Add(string name, Func<IWebSocketSubprotocolHandler> factory)
 	{
-		if (!IsToken(name))
-			throw new ArgumentException("A subprotocol name is a single non-empty HTTP token (RFC 7230).", nameof(name));
 		if (factory is null) throw new ArgumentNullException(nameof(factory));
-		if (Find(name) is not null)
-			throw new ArgumentException($"The subprotocol '{name}' is already registered.", nameof(name));
-
-		_entries.Add((name, factory));
+		_inner.Add(name, _ => factory());
 		return this;
 	}
 
@@ -92,12 +93,13 @@ public sealed class WebSocketSubprotocolRegistry
 	/// </summary>
 	public WebSocketSubprotocolRegistry WithFallback(Func<IWebSocketSubprotocolHandler> factory)
 	{
-		_fallback = factory ?? throw new ArgumentNullException(nameof(factory));
+		if (factory is null) throw new ArgumentNullException(nameof(factory));
+		_inner.WithFallback(_ => factory());
 		return this;
 	}
 
 	/// <summary>Whether a client that offers nothing can still connect.</summary>
-	public bool HasFallback => _fallback is not null;
+	public bool HasFallback => _inner.HasFallback;
 
 	/// <summary>
 	/// Picks the subprotocol for a handshake: the most preferred registered name the client offered, spelled as
@@ -108,30 +110,13 @@ public sealed class WebSocketSubprotocolRegistry
 	/// accept without a subprotocol only if the client offered nothing and <see cref="HasFallback"/> is set; RFC 6455
 	/// lets the client fail the connection otherwise.
 	/// </remarks>
-	public string? Select(IEnumerable<string>? offered)
-	{
-		if (offered is null) return null;
-		var offers = offered.Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim()).ToArray();
-		foreach (var (name, _) in _entries)
-		{
-			foreach (var offer in offers)
-			{
-				if (string.Equals(offer, name, StringComparison.OrdinalIgnoreCase)) return offer;
-			}
-		}
-
-		return null;
-	}
+	public string? Select(IEnumerable<string>? offered) => _inner.Select(offered);
 
 	/// <summary>
 	/// Makes the handler for <paramref name="subprotocol"/>, or for no subprotocol when it is <see langword="null"/> or empty.
 	/// Returns <see langword="null"/> when nothing is registered for it.
 	/// </summary>
-	public IWebSocketSubprotocolHandler? CreateHandler(string? subprotocol)
-	{
-		if (string.IsNullOrEmpty(subprotocol)) return _fallback?.Invoke();
-		return Find(subprotocol!)?.Invoke();
-	}
+	public IWebSocketSubprotocolHandler? CreateHandler(string? subprotocol) => _inner.CreateHandler(subprotocol, default);
 
 	/// <summary>
 	/// Runs the handler registered for the socket's negotiated subprotocol until the socket closes.
@@ -144,29 +129,6 @@ public sealed class WebSocketSubprotocolRegistry
 		RunAsync(new MudWebSocketConnection(socket ?? throw new ArgumentNullException(nameof(socket))), cancellationToken);
 
 	/// <inheritdoc cref="RunAsync(WebSocket, CancellationToken)"/>
-	public async Task RunAsync(MudWebSocketConnection connection, CancellationToken cancellationToken = default)
-	{
-		if (connection is null) throw new ArgumentNullException(nameof(connection));
-
-		var handler = CreateHandler(connection.Subprotocol);
-		if (handler is null)
-		{
-			await connection.CloseAsync(WebSocketCloseStatus.ProtocolError,
-				string.IsNullOrEmpty(connection.Subprotocol) ? "A subprotocol is required" : "Unsupported subprotocol",
-				cancellationToken);
-			return;
-		}
-
-		await connection.RunAsync(handler, cancellationToken);
-	}
-
-	private Func<IWebSocketSubprotocolHandler>? Find(string name)
-	{
-		foreach (var entry in _entries)
-		{
-			if (string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase)) return entry.Factory;
-		}
-
-		return null;
-	}
+	public Task RunAsync(MudWebSocketConnection connection, CancellationToken cancellationToken = default) =>
+		_inner.RunAsync(connection, default, cancellationToken);
 }
