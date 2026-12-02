@@ -365,11 +365,24 @@ public static class MSDPLibrary
                     // introduces the one value being read, so start it fresh.
                     if (accumulator is List<object> array)
                     {
+                        if (EndsValue(buffer, index + 1))
+                        {
+                            array.Add(string.Empty);
+                            index++;
+                            continue;
+                        }
+
                         var (value, next) = Scan(buffer, index + 1, NewTable(), encoding, depth + 1);
                         array.Add(value);
                         index = next;
                         continue;
                     }
+
+                    // MSDP_VAL straight before the next MSDP_VAR, MSDP_VAL, a closing byte or the end
+                    // of the message carries an empty value. Reading on would take the next variable
+                    // as a member of this one, or the enclosing array's or table's close as this
+                    // value's own.
+                    if (EndsValue(buffer, index + 1)) return (string.Empty, index + 1);
 
                     if (accumulator is SortedDictionary<string, object>) accumulator = NewTable();
                     index++;
@@ -401,6 +414,11 @@ public static class MSDPLibrary
 
         return (accumulator, index);
     }
+
+    /// <summary>Whether a value starting at <paramref name="index"/> is empty.</summary>
+    private static bool EndsValue(byte[] buffer, int index) =>
+        index >= buffer.Length
+        || buffer[index] is MsdpVar or MsdpVal or MsdpTableClose or MsdpArrayClose;
 
     private static void WriteValue(JsonNode? node, Encoding encoding, List<byte> output)
     {
