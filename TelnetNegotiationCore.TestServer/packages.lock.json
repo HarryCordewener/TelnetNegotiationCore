@@ -4,21 +4,21 @@
     "net10.0": {
       "Serilog.Extensions.Logging": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "pdQah6TtfKtyRJRDwQNFGI/Y32TLMRIsO+BQGT235ezRvcFb2eJm72yhllcu9/4hS9qOm+4rHUUh4w/Xe5noDw==",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "yOHX3lLRqGeajJAGxP4/fYXhRAvKt3nLY8L5LX6GXIvTdn0vJExDuK0XKRBI5gvfPUphNLKCCeq7XGYL32f6/Q==",
         "dependencies": {
           "Microsoft.Extensions.Logging": "11.0.0",
-          "Serilog": "4.4.0"
+          "Serilog": "4.4.2"
         }
       },
       "Serilog.Sinks.Console": {
         "type": "Direct",
-        "requested": "[6.1.1, )",
-        "resolved": "6.1.1",
-        "contentHash": "8jbqgjUyZlfCuSTaJk6lOca465OndqOz3KZP6Cryt/IqZYybyBu7GP0fE/AXBzrrQB3EBmQntBFAvMVz1COvAA==",
+        "requested": "[6.1.2, )",
+        "resolved": "6.1.2",
+        "contentHash": "+TfoBGhzjA8nfC2zvhOC44RuHPHjqNzSQcmlamH0G12T5gu0uRjg3xqwbD4BbYwMkXisK89IVowBnj4R++klwQ==",
         "dependencies": {
-          "Serilog": "4.0.0"
+          "Serilog": "4.4.2"
         }
       },
       "Microsoft.Extensions.DependencyInjection": {
@@ -31,8 +31,8 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "a2c4Kp55miXT6G+DSb75pczXQJHgNMzPyZEyMxrrKxuQrgvctcDWJWD9fVe/uGbQdu4Z0c3B7AVKp1DXmD64nQ=="
+        "resolved": "11.0.1",
+        "contentHash": "mvuQFlzKlwR+g6igrL1So6G1IpOCDwbAHe46fMoynN1nE9G9QS8v6AZYiefkUYS0wq91kr69AgMufn0MuvvDig=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "Transitive",
@@ -46,11 +46,11 @@
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "MTMO2V1eT9Dm5VIpJGLNwIjAjoBErUlfuB+DEaZ0tb8J+Nf/Xlj8he5AztK9p1iOJPIyuBeOrVy2u/CSdsfzPw==",
+        "resolved": "11.0.1",
+        "contentHash": "j+PCC0f+zoadnp5WKUi3nEXgKRzT9YngpHyxxcYeWyf9HnJIbnOYRKXfLnrUwtDhwuBvIiBcNMTNxs7tdeWo/A==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
-          "System.Diagnostics.DiagnosticSource": "11.0.0"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.1",
+          "System.Diagnostics.DiagnosticSource": "11.0.1"
         }
       },
       "Microsoft.Extensions.Options": {
@@ -69,8 +69,8 @@
       },
       "Serilog": {
         "type": "Transitive",
-        "resolved": "4.4.0",
-        "contentHash": "ZC6Le3rr4TVJJjS4KsQAesxeF1EhW9qcZmmG7eP5Y2G3+gTGkJEUXkq4+tZNPtyp05I0wWOxnIjwtxFweJsObw=="
+        "resolved": "4.4.2",
+        "contentHash": "EHiwlKBDv4JwehMjA9PAFyWVLAuWaxQIwj22mDsBuNC4CQlSWNld7G4b/zI945Im/sgcW+IcBzljCGg8D9kkng=="
       },
       "SharpZipLib": {
         "type": "Transitive",
@@ -84,8 +84,8 @@
       },
       "System.Diagnostics.DiagnosticSource": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "+boRR9uSKiIPtFeRLGwO5xylhDF80xpwM+dmk5jgIqqeUKLbujGkGICMTKqQrBzKO6fIp8BU8DV6YZkQukqo3A=="
+        "resolved": "11.0.1",
+        "contentHash": "ZoXxzRlqESIeIQTa849ROokip2026g20rvyfA5ogrOmhrxXqn7Sqs8Y2iI2vlVVBxACbKlGmIdxGGeRYlauikA=="
       },
       "System.IO.Pipelines": {
         "type": "Transitive",
@@ -95,8 +95,8 @@
       "telnetnegotiationcore": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.0, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[11.0.0, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.1, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[11.0.1, )",
           "SharpZipLib": "[1.4.2, )",
           "StateAlchemist": "[1.5.1, )",
           "System.IO.Pipelines": "[11.0.0, )",
