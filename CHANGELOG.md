@@ -93,6 +93,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Dependencies move to the 11.0.1 runtime packages on `net10.0`, `net11.0` and `netstandard2.0`, and to 10.0.16 on
+  `net8.0`, which the 11.0 packages do not support.
 - A LINEMODE client now follows its `WILL LINEMODE` with its SLC table, as RFC 1184 has it. Options 5,
   23, 44, 93, 102 and 200 are framed by the machine, so their subnegotiations reach a registered plugin;
   unregistered, they are still refused.
