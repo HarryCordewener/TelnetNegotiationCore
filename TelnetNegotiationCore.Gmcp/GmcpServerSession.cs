@@ -14,7 +14,8 @@ namespace TelnetNegotiationCore.Gmcp;
 /// Feed it every GMCP message the connection receives with <see cref="HandleAsync(string, string)"/>.
 /// It handles <c>Core.Hello</c>, <c>Core.Supports.Set</c>/<c>Add</c>/<c>Remove</c>,
 /// <c>Core.Ping</c> and <c>Core.KeepAlive</c>, and hands everything else to
-/// <see cref="OnMessageAsync"/>.
+/// <see cref="OnMessageAsync"/>. It also keeps the client's <c>mudstd.frame.support</c> as
+/// <see cref="FrameSupport"/>, and still passes that message on.
 /// </para>
 /// <para>
 /// With TelnetNegotiationCore:
@@ -76,6 +77,17 @@ public sealed class GmcpServerSession(GmcpSend send)
 			}
 		}
 	}
+
+	/// <summary>
+	/// The frames the client said it can open, from its last <c>mudstd.frame.support</c>, or null
+	/// before one arrives. Ask for one with <see cref="QueryFramesAsync"/>.
+	/// </summary>
+	public FrameSupport? FrameSupport { get; private set; }
+
+	/// <summary>
+	/// Called after a <c>mudstd.frame.support</c> set <see cref="FrameSupport"/>.
+	/// </summary>
+	public Func<FrameSupport, ValueTask>? OnFrameSupportAsync { get; set; }
 
 	/// <summary>
 	/// Called after a <c>Core.Hello</c>, with the client's name and version.
@@ -151,9 +163,22 @@ public sealed class GmcpServerSession(GmcpSend send)
 				await OnKeepAliveAsync();
 			}
 		}
-		else if (OnMessageAsync is not null)
+		else
 		{
-			await OnMessageAsync(package, data);
+			if (Is(package, GmcpPackages.MudstdFrameSupport) && FrameSupport.TryParse(data, out var support))
+			{
+				FrameSupport = support;
+
+				if (OnFrameSupportAsync is not null)
+				{
+					await OnFrameSupportAsync(support);
+				}
+			}
+
+			if (OnMessageAsync is not null)
+			{
+				await OnMessageAsync(package, data);
+			}
 		}
 	}
 
@@ -246,6 +271,12 @@ public sealed class GmcpServerSession(GmcpSend send)
 	}
 
 	/// <summary>
+	/// Sends <c>mudstd.frame.query</c>, asking the client to send its <c>mudstd.frame.support</c>,
+	/// which then sets <see cref="FrameSupport"/>. A client that does not know the package does not answer.
+	/// </summary>
+	public ValueTask QueryFramesAsync() => send(GmcpPackages.MudstdFrameQuery, string.Empty);
+
+	/// <summary>
 	/// Sends <c>Core.Goodbye</c>, "immediately before terminating a connection". The reason is
 	/// shown to the user.
 	/// </summary>
@@ -264,6 +295,7 @@ public sealed class GmcpServerSession(GmcpSend send)
 
 		ClientName = null;
 		ClientVersion = null;
+		FrameSupport = null;
 		ReportedRoundTripMilliseconds = null;
 		Interlocked.Exchange(ref _pingSent, 0);
 	}

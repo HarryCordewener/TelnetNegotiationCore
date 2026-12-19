@@ -225,6 +225,77 @@ public class GmcpCharAndMudstdTests : BaseTest
 		await Assert.That(closed).IsEqualTo(new FrameClosed("topleft", "user"));
 	}
 
+	/// <summary>The December 2026 revision: <c>query</c>, <c>pixelRatio</c>, and an open with no size.</summary>
+	[Test]
+	public async Task FramesReadTheDecemberRevision()
+	{
+		await Assert.That(FrameQuery.Instance.Package).IsEqualTo("mudstd.frame.query");
+		await Assert.That(FrameQuery.Instance.ToJson()).IsEqualTo(string.Empty);
+
+		var opened = new FrameSized("topleft", new FrameSize(80, 24)) { SizePixel = new FrameSize(640, 480), PixelRatio = 1.25 };
+		await AssertJsonEqual(opened.ToJson(),
+			"""{"id":"topleft","sizeChar":{"width":80,"height":24},"sizePixel":{"width":640,"height":480},"pixelRatio":1.25}""");
+		await Assert.That(FrameSized.TryParse(opened.ToJson(), out var read)).IsTrue();
+		await Assert.That(read.PixelRatio).IsEqualTo(1.25);
+		await Assert.That(FrameSized.TryParse("""{"id":"a","sizeChar":{"width":1,"height":1},"pixelRatio":"2"}""", out var text)).IsTrue();
+		await Assert.That(text.PixelRatio).IsEqualTo(2.0);
+		await Assert.That(FrameSized.TryParse("""{"id":"a","sizeChar":{"width":1,"height":1}}""", out var none)).IsTrue();
+		await Assert.That(none.PixelRatio).IsNull();
+
+		await Assert.That(FrameOpen.TryParse("""{"id":"portrait","type":"floating","content":"image","url":"base64:AAAA"}""", out var open)).IsTrue();
+		await Assert.That(open.SizeValue).IsNull();
+		await Assert.That(open.Url).IsEqualTo("base64:AAAA");
+	}
+
+	[Test]
+	public async Task AClientSessionAnswersAFrameQueryWhenItHasSupportToGive()
+	{
+		var sent = new List<(string Package, string Data)>();
+		var passedOn = new List<string>();
+		var client = new GmcpClientSession((package, data) => { sent.Add((package, data)); return default; })
+		{
+			OnMessageAsync = (package, _) => { passedOn.Add(package); return default; }
+		};
+
+		await client.HandleAsync("mudstd.frame.query", "");
+		await Assert.That(sent).IsEmpty();
+		await Assert.That(passedOn).IsEquivalentTo(new[] { "mudstd.frame.query" });
+
+		client.FrameSupport = new FrameSupport([FrameTypes.Tab], [FrameContents.Terminal]);
+		await client.HandleAsync("Mudstd.Frame.Query", "");
+		await Assert.That(sent.Count).IsEqualTo(1);
+		await Assert.That(sent[0].Package).IsEqualTo("mudstd.frame.support");
+		await AssertJsonEqual(sent[0].Data, """{"type":["tab"],"content":["terminal"]}""");
+		await Assert.That(passedOn.Count).IsEqualTo(1);
+	}
+
+	[Test]
+	public async Task AServerSessionAsksForAndKeepsTheClientsFrames()
+	{
+		var sent = new List<(string Package, string Data)>();
+		var passedOn = new List<string>();
+		FrameSupport told = null;
+		var server = new GmcpServerSession((package, data) => { sent.Add((package, data)); return default; })
+		{
+			OnMessageAsync = (package, _) => { passedOn.Add(package); return default; },
+			OnFrameSupportAsync = support => { told = support; return default; }
+		};
+
+		await server.QueryFramesAsync();
+		await Assert.That(sent).IsEquivalentTo(new[] { ("mudstd.frame.query", "") });
+
+		await server.HandleAsync("mudstd.frame.support", """{"type":["docked","tab"],"content":["terminal","image"]}""");
+		await Assert.That(server.FrameSupport!.Types).IsEquivalentTo(new[] { "docked", "tab" });
+		await Assert.That(told).IsEqualTo(server.FrameSupport);
+		await Assert.That(passedOn).IsEquivalentTo(new[] { "mudstd.frame.support" });
+
+		await server.HandleAsync("mudstd.frame.support", "not json");
+		await Assert.That(server.FrameSupport!.Content).IsEquivalentTo(new[] { "terminal", "image" });
+
+		server.Reset();
+		await Assert.That(server.FrameSupport).IsNull();
+	}
+
 	[Test]
 	public async Task TilemapReadsThePagesExamples()
 	{
