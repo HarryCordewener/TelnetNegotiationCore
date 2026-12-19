@@ -20,3 +20,11 @@ updates:
     groups:
       dependencies:
         patterns: [ "*" ]
+    ignore:
+      # The analyzer and source generator projects are loaded by the SDK's own compiler, which
+      # refuses an analyzer built against a newer Roslyn (CS9057). Move these with global.json's
+      # SDK pin, not ahead of it: SDK 11.0.100 and 11.0.101 both carry Roslyn 5.12.
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
+        update-types: [ "version-update:semver-major", "version-update:semver-minor" ]
+      - dependency-name: "Microsoft.CodeAnalysis.Analyzers"
+        update-types: [ "version-update:semver-major", "version-update:semver-minor" ]
