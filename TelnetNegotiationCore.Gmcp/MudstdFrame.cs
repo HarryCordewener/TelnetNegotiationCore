@@ -37,7 +37,7 @@ public static class FrameContents
 
 /// <summary>
 /// <c>mudstd.frame.support</c>: the frame kinds and contents the client supports. The client sends
-/// it after connecting. A proposal.
+/// it after connecting, and in answer to <see cref="FrameQuery"/>. A proposal.
 /// </summary>
 /// <param name="Types">Values from <see cref="FrameTypes"/>.</param>
 /// <param name="Content">Values from <see cref="FrameContents"/>.</param>
@@ -52,6 +52,22 @@ public sealed record FrameSupport(IReadOnlyList<string> Types, IReadOnlyList<str
 	/// <summary>Reads a <c>mudstd.frame.support</c> body.</summary>
 	public static bool TryParse(string? data, out FrameSupport message) =>
 		JsonFieldReader.TryRead(data, fields => new FrameSupport(fields.Strings("type") ?? [], fields.Strings("content") ?? []), out message);
+}
+
+/// <summary>
+/// <c>mudstd.frame.query</c>: the server asks the client to send <see cref="FrameSupport"/>. It has no
+/// body. A proposal.
+/// </summary>
+public sealed record FrameQuery : IGmcpMessage
+{
+	/// <summary>The one instance; the message carries nothing.</summary>
+	public static FrameQuery Instance { get; } = new();
+
+	/// <inheritdoc />
+	public string Package => GmcpPackages.MudstdFrameQuery;
+
+	/// <inheritdoc />
+	public string ToJson() => string.Empty;
 }
 
 /// <summary>Optional settings for a frame. A client need not honor any of them.</summary>
@@ -72,7 +88,10 @@ public sealed record FrameDetails
 	/// <summary>Whether the player can close it.</summary>
 	public bool? Closeable { get; init; }
 
-	/// <summary>A label.</summary>
+	/// <summary>
+	/// A label. No longer in the details object: the specification puts it on the frame, as
+	/// <see cref="FrameOpen.Label"/>. Kept so a message that still carries it is read.
+	/// </summary>
 	public string? Label { get; init; }
 
 	internal JsonObject ToNode() => new JsonFieldWriter()
@@ -112,13 +131,16 @@ public sealed record FrameOpen(string Id, string Type) : IGmcpMessage
 	/// <summary>For a child, the frame it is inside; for a tab, the frame it alternates with.</summary>
 	public string? Parent { get; init; }
 
-	/// <summary>The frame's size, in <see cref="SizeUnit"/>.</summary>
+	/// <summary>The frame's size, in <see cref="SizeUnit"/>. When null the client chooses the size.</summary>
 	public long? SizeValue { get; init; }
 
-	/// <summary><c>c</c> for characters, <c>px</c> for pixels, or <c>%</c>.</summary>
+	/// <summary><c>c</c> for characters, <c>px</c> for pixels, or <c>%</c>. When null, pixels.</summary>
 	public string? SizeUnit { get; init; }
 
-	/// <summary>For a web view, the page to open.</summary>
+	/// <summary>
+	/// For a web view, the page to open. For an image frame, optionally the first image, written as
+	/// <see cref="FrameImage.Image"/> is.
+	/// </summary>
 	public string? Url { get; init; }
 
 	/// <summary>Further settings.</summary>
@@ -228,6 +250,12 @@ public sealed record FrameSized(string Id, FrameSize SizeChar, bool Resized = fa
 	/// <summary>Its inner size in pixels, after any scaling.</summary>
 	public FrameSize? SizePixel { get; init; }
 
+	/// <summary>
+	/// The ratio of physical to logical pixels on the client (a browser's <c>devicePixelRatio</c>), so
+	/// the server can allow for display scaling.
+	/// </summary>
+	public double? PixelRatio { get; init; }
+
 	/// <inheritdoc />
 	public string Package => Resized ? GmcpPackages.MudstdFrameResized : GmcpPackages.MudstdFrameOpened;
 
@@ -236,13 +264,15 @@ public sealed record FrameSized(string Id, FrameSize SizeChar, bool Resized = fa
 		.Add("id", Id)
 		.Add("sizeChar", SizeChar.ToNode())
 		.Add("sizePixel", SizePixel?.ToNode())
+		.Add("pixelRatio", PixelRatio)
 		.ToString();
 
 	/// <summary>Reads a <c>mudstd.frame.opened</c> or <c>resized</c> body.</summary>
 	public static bool TryParse(string? data, out FrameSized message, bool resized = false) =>
 		JsonFieldReader.TryRead(data, fields => new FrameSized(fields.String("id") ?? "", fields.Object("sizeChar", FrameSize.Read) ?? new FrameSize(0, 0), resized)
 		{
-			SizePixel = fields.Object("sizePixel", FrameSize.Read)
+			SizePixel = fields.Object("sizePixel", FrameSize.Read),
+			PixelRatio = fields.Double("pixelRatio")
 		}, out message) && message.Id.Length > 0;
 }
 

@@ -119,11 +119,16 @@ the casing clients expect, and a `TryParse` for the receiving side. `SendAsync(m
 | `mudstd.resources`, `mudstd.char` | `StatDefinitions`, `StatUpdate` (resources, character resources or attributes, by `StatKind`) |
 | `mudstd.channel` | `ChannelDefinitions`, `ChannelEvent` |
 | `mudstd.room` | `RoomTerrain`, `MudstdRoomInfo`, `RoomEntities` |
-| `mudstd.frame` | `FrameSupport`, `FrameOpen`, `FrameClose`, `FrameTerminal`, `FrameImage`, `FrameSized` (`opened`, `resized`), `FrameClosed` |
+| `mudstd.frame` | `FrameSupport`, `FrameQuery`, `FrameOpen`, `FrameClose`, `FrameTerminal`, `FrameImage`, `FrameSized` (`opened`, `resized`), `FrameClosed` |
 | `mudstd.tilemap` | `TilemapTilesets`, `TilemapInfo`, `TilemapUpdate` |
 | `Char.Vitals` | `CharVitals` (`hp`, `maxhp`, `mp`, `maxmp`, `mv`, `maxmv`, `xp`, `maxxp`, `nl`, as Mudlet's base UI reads them) |
 | `Room.Info` | `RoomInfo` (the IRE shape Mudlet's mapper reads) |
 | `Comm.Channel.Text` | `CommChannelText` |
+
+For `mudstd.frame`, a client session given a `FrameSupport` sends it once GMCP is agreed (after
+`Core.Supports.Set`) and answers each `mudstd.frame.query` with it. A server session keeps the last
+`mudstd.frame.support` as `FrameSupport` (and raises `OnFrameSupportAsync`), and `QueryFramesAsync`
+asks for it again. The message is still passed to `OnMessageAsync`.
 
 ```csharp
 await gmcp.SendIfSupportedAsync(new MediaPlay("rain.mp3") { Type = MediaType.Sound, Loops = -1 });

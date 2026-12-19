@@ -208,6 +208,9 @@ public static class GmcpPackages
 	/// <summary>Client to server: the frames the client supports. A proposal. <see cref="FrameSupport"/>.</summary>
 	public const string MudstdFrameSupport = "mudstd.frame.support";
 
+	/// <summary>Server to client, no body: asks for <see cref="MudstdFrameSupport"/>. A proposal. <see cref="FrameQuery"/>.</summary>
+	public const string MudstdFrameQuery = "mudstd.frame.query";
+
 	/// <summary>Server to client: opens a frame. A proposal. <see cref="FrameOpen"/>.</summary>
 	public const string MudstdFrameOpen = "mudstd.frame.open";
 

@@ -33,6 +33,18 @@ internal sealed class JsonFieldWriter
 		return this;
 	}
 
+	internal static bool IsFinite(double number) => !double.IsNaN(number) && !double.IsInfinity(number);
+
+	public JsonFieldWriter Add(string name, double? value)
+	{
+		if (value is { } number && IsFinite(number))
+		{
+			_object[name] = JsonValue.Create(number);
+		}
+
+		return this;
+	}
+
 	public JsonFieldWriter Add(string name, bool? value)
 	{
 		if (value is { } flag)
@@ -434,6 +446,29 @@ internal readonly struct JsonFieldReader
 			&& long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
 				? parsed
 				: null;
+	}
+
+	/// <summary>A number that may have a fraction, from a number or a string. Not finite reads as null.</summary>
+	public double? Double(string name)
+	{
+		if (!TryGet(name, out var value))
+		{
+			return null;
+		}
+
+		double number;
+
+		if (value.ValueKind == JsonValueKind.Number)
+		{
+			number = value.GetDouble();
+		}
+		else if (value.ValueKind != JsonValueKind.String
+			|| !double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number))
+		{
+			return null;
+		}
+
+		return JsonFieldWriter.IsFinite(number) ? number : null;
 	}
 
 	public bool? Boolean(string name)

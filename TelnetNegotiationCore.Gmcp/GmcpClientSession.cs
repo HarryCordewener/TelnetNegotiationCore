@@ -69,6 +69,14 @@ public sealed class GmcpClientSession(GmcpSend send)
 	public Func<string, string, ValueTask>? OnMessageAsync { get; set; }
 
 	/// <summary>
+	/// The frames this client can open, for <c>mudstd.frame</c>. When set, a
+	/// <c>mudstd.frame.query</c> is answered with it and not passed to <see cref="OnMessageAsync"/>;
+	/// when null the query is passed on like any other message. Send it unasked after connecting
+	/// with <see cref="SendFrameSupportAsync"/>, as the proposal asks.
+	/// </summary>
+	public FrameSupport? FrameSupport { get; set; }
+
+	/// <summary>
 	/// Handles one GMCP message, in the shape <c>GMCPProtocol.OnGMCPMessage</c> delivers it.
 	/// </summary>
 	public ValueTask HandleAsync((string Package, string Info) message) =>
@@ -102,6 +110,10 @@ public sealed class GmcpClientSession(GmcpSend send)
 			{
 				await OnRoundTripAsync(elapsed);
 			}
+		}
+		else if (Is(package, GmcpPackages.MudstdFrameQuery) && FrameSupport is { } support)
+		{
+			await send(support.Package, support.ToJson());
 		}
 		else if (Is(package, CorePackages.Goodbye))
 		{
@@ -163,6 +175,12 @@ public sealed class GmcpClientSession(GmcpSend send)
 	/// Sends a typed message, such as <see cref="LoginCredentials"/> or <see cref="DiscordHello"/>.
 	/// </summary>
 	public ValueTask SendAsync(IGmcpMessage message) => send(message.Package, message.ToJson());
+
+	/// <summary>
+	/// Sends <see cref="FrameSupport"/> as <c>mudstd.frame.support</c>, or nothing when it is null.
+	/// </summary>
+	public ValueTask SendFrameSupportAsync() =>
+		FrameSupport is { } support ? send(support.Package, support.ToJson()) : default;
 
 	/// <summary>
 	/// Sends <c>Core.KeepAlive</c>, which resets the server's idle timeout for the character.
