@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`mudstd.frame`, revised in December 2026.** `FrameQuery` (`mudstd.frame.query`, no body) and
+  `FrameSized.PixelRatio`. `GmcpClientSession.FrameSupport`: when set, the session sends it after
+  `Core.Supports.Set` and answers each query with it. `GmcpServerSession` keeps the client's
+  `mudstd.frame.support` as `FrameSupport`, raises `OnFrameSupportAsync`, and asks again with
+  `QueryFramesAsync`. `FrameDetails.Label` stays readable but has moved to `FrameOpen.Label` in the
+  proposal.
+
 - **Options telnetlib3 handles that this library refused.** Each is a plugin with a page under
   [docs/protocols](docs/protocols/index.md):
   - `TransmitBinaryProtocol` (RFC 856, option 0): both directions, agreed by default.

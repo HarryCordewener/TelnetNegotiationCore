@@ -19,8 +19,8 @@ public static class GmcpSessionExtensions
     /// Creates a client session on this connection. When the server agrees to GMCP it sends
     /// <c>Core.Hello</c> with the name and version from
     /// <see cref="TelnetInterpreterBuilder.WithClientIdentity(Models.ClientIdentity)"/>, then
-    /// <c>Core.Supports.Set</c> with <paramref name="modules"/>, and again after each
-    /// renegotiation.
+    /// <c>Core.Supports.Set</c> with <paramref name="modules"/>, then <c>mudstd.frame.support</c> when
+    /// <see cref="GmcpClientSession.FrameSupport"/> is set, and again after each renegotiation.
     /// </summary>
     /// <remarks>
     /// With no client identity there is no name to send, so <c>Core.Hello</c> is skipped;
@@ -85,6 +85,9 @@ public static class GmcpSessionExtensions
                 {
                     await session.SetSupportsAsync(supports).ConfigureAwait(false);
                 }
+
+                // Unasked, as mudstd.frame asks; nothing when the session has no frame support set.
+                await session.SendFrameSupportAsync().ConfigureAwait(false);
             });
 
         return context;
