@@ -868,7 +868,8 @@ public partial class TelnetInterpreter : IAsyncDisposable
     /// </param>
     /// <param name="pauseAfterSendFirst">
     /// How long to hold every other write back once <paramref name="sendFirst"/> has gone out, so the
-    /// peer reads it on its own before anything the new transform produces arrives.
+    /// peer reads it on its own before anything the new transform produces arrives. Cancelling
+    /// <paramref name="cancellationToken"/> ends the pause early.
     /// </param>
     internal async ValueTask SetOutboundByteTransformAsync(
         IOutboundByteTransform? transform,
@@ -910,9 +911,16 @@ public partial class TelnetInterpreter : IAsyncDisposable
 
             // Still holding the write lock, so whatever is written meanwhile waits and then goes out
             // through the new transform.
+            // A cancelled pause only ends the pause: the transform is installed and stays so.
             if (wrote && pauseAfterSendFirst > TimeSpan.Zero)
             {
-                await Task.Delay(pauseAfterSendFirst, cancellationToken);
+                try
+                {
+                    await Task.Delay(pauseAfterSendFirst, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                }
             }
         }
         catch (Exception installationFailure)

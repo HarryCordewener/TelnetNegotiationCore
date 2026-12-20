@@ -254,7 +254,38 @@ public class MCCPProtocol : TelnetProtocolPluginBase
     /// </summary>
     /// <param name="pause">How long to wait; <see cref="TimeSpan.Zero"/> means no pause.</param>
     /// <returns>This instance for fluent chaining</returns>
-    public MCCPProtocol WithMCCP2StartPause(TimeSpan pause) => WithMCCP2StartPause(() => pause);
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="pause"/> is negative or longer than <see cref="MaxMCCP2StartPause"/>.
+    /// </exception>
+    public MCCPProtocol WithMCCP2StartPause(TimeSpan pause)
+    {
+        if (pause < TimeSpan.Zero || pause > MaxMCCP2StartPause)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pause), pause,
+                $"An MCCP2 start pause must be between zero and {MaxMCCP2StartPause}.");
+        }
+
+        return WithMCCP2StartPause(() => pause);
+    }
+
+    /// <summary>
+    /// The longest MCCP2 start pause there is. A longer one asked for by
+    /// <see cref="WithMCCP2StartPause(Func{TimeSpan})"/> is cut to this, and a negative one is none.
+    /// </summary>
+    public static readonly TimeSpan MaxMCCP2StartPause = TimeSpan.FromSeconds(10);
+
+    private TimeSpan MCCP2StartPause(IProtocolContext context)
+    {
+        var pause = _mccp2StartPause?.Invoke() ?? TimeSpan.Zero;
+        if (pause <= MaxMCCP2StartPause)
+        {
+            return pause < TimeSpan.Zero ? TimeSpan.Zero : pause;
+        }
+
+        context.Logger.LogWarning(
+            "MCCP2: a start pause of {Pause} was asked for; pausing for {Max} instead", pause, MaxMCCP2StartPause);
+        return MaxMCCP2StartPause;
+    }
 
     public override Type ProtocolType => typeof(MCCPProtocol);
 
@@ -371,9 +402,11 @@ public class MCCPProtocol : TelnetProtocolPluginBase
 
         context.Logger.LogInformation("MCCP{Version}: outbound stream is compressed from here on", version);
 
-        var pause = version == 2 ? _mccp2StartPause?.Invoke() ?? TimeSpan.Zero : TimeSpan.Zero;
+        // Worked out before the marker goes out, so a pause that cannot be had stops nothing midway.
+        var pause = version == 2 ? MCCP2StartPause(context) : TimeSpan.Zero;
         await context.Interpreter.SetOutboundByteTransformAsync(
-            new MCCPDeflateTransform(_compressionLevel), marker, pauseAfterSendFirst: pause);
+            new MCCPDeflateTransform(_compressionLevel), marker,
+            cancellationToken: context.Interpreter.ProcessingToken, pauseAfterSendFirst: pause);
         SetEnabled(version, true);
 
         if (_onCompressionEnabled != null)

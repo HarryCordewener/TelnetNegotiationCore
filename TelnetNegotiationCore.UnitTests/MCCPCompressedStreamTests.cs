@@ -772,6 +772,39 @@ public class MCCPCompressedStreamTests : BaseTest
 		await server.DisposeAsync();
 	}
 
+	[Test]
+	[Arguments(-1)]
+	[Arguments(10_001)]
+	public async Task AStartPauseOutsideTheRangeIsRefusedWhenItIsSet(int milliseconds)
+	{
+		await Assert.That(() => new MCCPProtocol().WithMCCP2StartPause(TimeSpan.FromMilliseconds(milliseconds)))
+			.Throws<ArgumentOutOfRangeException>();
+	}
+
+	[Test]
+	public async Task DisposingDuringAStartPauseDoesNotWaitItOut()
+	{
+		var writes = new List<byte[]>();
+		var server = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+			.UseMode(TelnetInterpreter.TelnetMode.Server)
+			.UseLogger(logger)
+			.OnSubmit(NoOpSubmitCallback)
+			.OnNegotiation(data =>
+			{
+				lock (writes) writes.Add(data.ToArray());
+				return ValueTask.CompletedTask;
+			})
+			.AddPlugin(new MCCPProtocol().WithMCCP2StartPause(MCCPProtocol.MaxMCCP2StartPause)));
+
+		lock (writes) writes.Clear();
+		_ = server.InterpretByteArrayAsync(new byte[] { (byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2 });
+		await PollUntilAsync(() => { lock (writes) return writes.Count > 0; });
+
+		var clock = System.Diagnostics.Stopwatch.StartNew();
+		await server.DisposeAsync();
+		await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(5));
+	}
+
 	#endregion
 
 	#region MCCP3: the client deflates what it sends, the server inflates it
