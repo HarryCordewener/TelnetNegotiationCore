@@ -866,11 +866,22 @@ public partial class TelnetInterpreter : IAsyncDisposable
     /// over. Only right when this side chose to stop: a peer that already stopped decoding would read
     /// the ending as text.
     /// </param>
+    /// <param name="pauseAfterSendFirst">
+    /// How long to hold every other write back once <paramref name="sendFirst"/> has gone out, so the
+    /// peer reads it on its own before anything the new transform produces arrives. Cancelling
+    /// <paramref name="cancellationToken"/> ends the pause early.
+    /// </param>
+    /// <param name="installed">
+    /// Called under the write lock once <paramref name="transform"/> is in place, before any pause, so
+    /// a caller's own record of it is right for anyone who waits on the lock.
+    /// </param>
     internal async ValueTask SetOutboundByteTransformAsync(
         IOutboundByteTransform? transform,
         ReadOnlyMemory<byte> sendFirst = default,
         CancellationToken cancellationToken = default,
-        bool finishPrevious = false)
+        bool finishPrevious = false,
+        TimeSpan pauseAfterSendFirst = default,
+        Action? installed = null)
     {
         IOutboundByteTransform? previous = null;
         var wrote = false;
@@ -896,11 +907,26 @@ public partial class TelnetInterpreter : IAsyncDisposable
             // must not stay installed if that write fails.
             previous = _outboundTransform;
             _outboundTransform = transform;
+            installed?.Invoke();
 
             if (!ending.IsEmpty && CallbackNegotiationAsync is not null)
             {
                 await CallbackNegotiationAsync(ending);
                 wrote = true;
+            }
+
+            // Still holding the write lock, so whatever is written meanwhile waits and then goes out
+            // through the new transform.
+            // A cancelled pause only ends the pause: the transform is installed and stays so.
+            if (wrote && pauseAfterSendFirst > TimeSpan.Zero)
+            {
+                try
+                {
+                    await Task.Delay(pauseAfterSendFirst, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                }
             }
         }
         catch (Exception installationFailure)

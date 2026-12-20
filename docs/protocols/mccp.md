@@ -23,6 +23,24 @@ var telnet = await new TelnetInterpreterBuilder()
 
 The server automatically announces MCCP2 and MCCP3 support. When the client answers `DO MCCP2` the server sends the marker and compresses everything it writes from then on; when the client sends its own `IAC SB MCCP3 IAC SE` the server starts inflating everything it reads.
 
+### Clients that need a pause after the marker
+
+SimpleMU 4.4 starts inflating only from the read after the one that brought the MCCP2 marker. If
+compressed bytes arrive with the marker, or straight after it, it reports a compression error and shows
+the stream as text. `WithMCCP2StartPause` holds the server's output back for a moment once the marker is
+sent. Writes made during the pause wait, then go out compressed.
+
+```csharp
+var mccp = new MCCPProtocol()
+    .WithMCCP2StartPause(() => IsSimpleMu(session) ? TimeSpan.FromMilliseconds(150) : TimeSpan.Zero);
+builder.AddPlugin(mccp);
+```
+
+The function is asked each time a stream starts, while the client's `DO MCCP2` is being read, so it
+must answer from what is already known and never wait for more input. A client's terminal type may
+not have arrived by then. A server that decides by terminal type can offer MCCP once TTYPE has
+answered.
+
 ## Client side
 The client automatically responds to server MCCP offers. On `IAC SB MCCP2 IAC SE` it starts inflating everything the server sends; when the server offers MCCP3 it starts compressing everything it writes.
 
