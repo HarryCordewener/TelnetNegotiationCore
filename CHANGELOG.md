@@ -125,6 +125,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **SimpleMU shows garbage after MCCP2 starts.** A server's MCCP2 marker went out alone, and the compressed stream
+  began with the next write. SimpleMU 4.4 starts its inflater on whatever follows the marker in the same read, reports
+  a compression error when that is nothing, and then shows the rest of the connection as raw zlib. The marker's write
+  now carries the stream's first bytes too: the zlib header and an empty block, which inflate to nothing. Other
+  clients read the same text as before. The deflater now writes the zlib header and Adler-32 trailer itself around a
+  raw deflate stream, because `ZLibStream` writes nothing before its first data on net10.0.
 - `TelnetConnection.RunAsync`, and a session run by the WebSocket registry, threw a failure closing or disposing
   the connection in place of the session's own exception, and failed a session that had returned. Those failures
   are now logged to the interpreter's logger, and the task carries only the session's outcome.

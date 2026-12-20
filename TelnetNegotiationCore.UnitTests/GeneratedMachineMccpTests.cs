@@ -84,10 +84,7 @@ public class GeneratedMachineMccpTests : BaseTest
         await InterpretAndWaitAsync(server, new byte[] { (byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2 });
 
         await Assert.That(negotiationOutput).IsNotNull();
-        await AssertByteArraysEqual(negotiationOutput, new byte[]
-        {
-            (byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE,
-        });
+        await AssertByteArraysEqual(negotiationOutput, Mccp2MarkerAndStreamStart);
         await Assert.That(mccpPlugin!.IsMCCP2Enabled).IsTrue();
         await Assert.That(compressionVersion).IsEqualTo(2);
         await Assert.That(compressionEnabled).IsTrue();

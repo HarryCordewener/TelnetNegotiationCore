@@ -319,7 +319,8 @@ public class MCCPProtocol : TelnetProtocolPluginBase
 
     /// <summary>
     /// Announces that this side is about to start compressing, and starts, as one step: the marker
-    /// is the last thing that goes out in the clear and nothing can be written between the two.
+    /// is the last thing that goes out in the clear and nothing can be written between the two. For
+    /// MCCP2 the same write carries the stream's first bytes (<see cref="WithStreamStart"/>).
     /// </summary>
     private async ValueTask StartDeflatingAsync(IProtocolContext context, int version, byte[] marker)
     {
@@ -332,11 +333,33 @@ public class MCCPProtocol : TelnetProtocolPluginBase
 
         context.Logger.LogInformation("MCCP{Version}: outbound stream is compressed from here on", version);
 
-        await context.SetOutboundByteTransformAsync(new MCCPDeflateTransform(_compressionLevel), marker);
+        var deflater = new MCCPDeflateTransform(_compressionLevel);
+        await context.SetOutboundByteTransformAsync(deflater, version == 2 ? WithStreamStart(marker, deflater) : marker);
         SetEnabled(version, true);
 
         if (_onCompressionEnabled != null)
             await _onCompressionEnabled(version, true);
+    }
+
+    /// <summary>
+    /// The MCCP2 marker followed, in the same write, by the first bytes of the compressed stream: its zlib
+    /// header and an empty block (<see cref="MCCPDeflateTransform.Start"/>).
+    /// </summary>
+    /// <remarks>
+    /// A zlib stream has no bytes until something goes into it, so the marker used to go out alone and the
+    /// stream began with the next write, which on a server that holds its connect screen behind the opening
+    /// negotiation is hundreds of milliseconds later. SimpleMU 4.4 cannot start a stream from an empty read
+    /// (SharpMUSH issue #3166). Every other client reads the marker and then the stream exactly as before,
+    /// and the stream inflates to the same bytes. MCCP2 only: MCCP3 is read by servers, and the quirk is a
+    /// client's.
+    /// </remarks>
+    private static byte[] WithStreamStart(byte[] marker, MCCPDeflateTransform deflater)
+    {
+        var start = deflater.Start().Span;
+        var first = new byte[marker.Length + start.Length];
+        marker.CopyTo(first, 0);
+        start.CopyTo(first.AsSpan(marker.Length));
+        return first;
     }
 
     /// <summary>
