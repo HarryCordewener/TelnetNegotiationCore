@@ -653,48 +653,6 @@ public class MCCPCompressedStreamTests : BaseTest
 
 	#region MCCP2: the server deflates what it sends
 
-	/// <summary>
-	/// SimpleMU 4.4 starts its inflater on whatever follows the marker in the read that carried it, and
-	/// fails when that is nothing (SharpMUSH issue #3166). A server with nothing to say yet must still put
-	/// the stream's first bytes in the marker's own write.
-	/// </summary>
-	[Test]
-	public async Task TheMCCP2MarkerGoesOutInOneWriteWithTheStreamsFirstBytes()
-	{
-		var writes = new List<byte[]>();
-		var server = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
-			.UseMode(TelnetInterpreter.TelnetMode.Server)
-			.UseLogger(logger)
-			.OnSubmit(NoOpSubmitCallback)
-			.OnNegotiation(data =>
-			{
-				lock (writes) writes.Add(data.ToArray());
-				return ValueTask.CompletedTask;
-			})
-			.AddPlugin<MCCPProtocol>());
-
-		lock (writes) writes.Clear();
-		await InterpretAndWaitAsync(server, [(byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2]);
-		await PollUntilAsync(() => { lock (writes) return writes.Count > 0; });
-
-		byte[][] sent;
-		lock (writes) sent = [.. writes];
-		await Assert.That(sent.Length).IsEqualTo(1);
-		await AssertByteArraysEqual(sent[0], Mccp2MarkerAndStreamStart);
-
-		// A client with no help from this library reads the stream from those bytes on.
-		await server.WriteToNetworkAsync(Encoding.ASCII.GetBytes("welcome\n"));
-		await server.DisposeAsync();
-		byte[] wire;
-		lock (writes) wire = writes.SelectMany(w => w).Skip(s_startMccp2.Length).ToArray();
-		using var inflate = new System.IO.Compression.ZLibStream(new MemoryStream(wire), System.IO.Compression.CompressionMode.Decompress);
-		var buffer = new byte[16];
-		var read = 0;
-		int n;
-		while (read < 8 && (n = inflate.Read(buffer, read, buffer.Length - read)) > 0) read += n;
-		await Assert.That(Encoding.ASCII.GetString(buffer, 0, read)).IsEqualTo("welcome\n");
-	}
-
 	[Test]
 	public async Task ServerCompressesEverythingItSendsAfterTheMCCP2Marker()
 	{
@@ -714,18 +672,15 @@ public class MCCPCompressedStreamTests : BaseTest
 		await InterpretAndWaitAsync(server, [(byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2]);
 		await PollUntilAsync(() => fromServer.Count >= s_startMccp2.Length);
 
-		// The marker itself is sent in the clear; everything after it is compressed, starting in the
-		// same write.
+		// The marker itself is sent in the clear; everything after it is compressed.
 		await AssertByteArraysEqual(fromServer.Take(s_startMccp2.Length).ToArray(), s_startMccp2);
-		var streamStart = fromServer.Skip(s_startMccp2.Length).ToArray();
-		await AssertByteArraysEqual(streamStart, Mccp2StreamStart);
 		fromServer.Clear();
 
 		var banner = Encoding.ASCII.GetBytes("welcome to the game\n");
 		await server.WriteToNetworkAsync(banner);
 		await PollUntilAsync(() => fromServer.Count > 0);
 
-		var onTheWire = Concat(streamStart, fromServer.ToArray());
+		var onTheWire = fromServer.ToArray();
 		// The banner must not appear on the wire in the clear.
 		await Assert.That(onTheWire.AsSpan().IndexOf(banner.AsSpan()) < 0).IsTrue();
 

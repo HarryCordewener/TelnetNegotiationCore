@@ -44,23 +44,6 @@ public class MudStandardsConformanceTests : BaseTest
 		lock (sent) return [.. sent];
 	}
 
-	/// <summary>
-	/// Forgets what was sent up to and including the MCCP2 marker, keeping the stream's first bytes that
-	/// went out in the same write, so what is left is the compressed stream from its start.
-	/// </summary>
-	private static void ClearToStreamStart(List<byte[]> sent)
-	{
-		lock (sent)
-		{
-			var marker = sent.Single(f => f.AsSpan().StartsWith(s_mccp2Marker));
-			sent.Clear();
-			sent.Add(marker[s_mccp2Marker.Length..]);
-		}
-	}
-
-	private static readonly byte[] s_mccp2Marker =
-		[(byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE];
-
 	private static bool Contains(IEnumerable<byte[]> frames, byte[] frame) =>
 		frames.Any(f => f.AsSpan().SequenceEqual(frame));
 
@@ -226,7 +209,7 @@ public class MudStandardsConformanceTests : BaseTest
 			.AddPlugin<MCCPProtocol>());
 
 		await InterpretAndWaitAsync(server, Frame(Trigger.DO, Trigger.MCCP2));
-		ClearToStreamStart(sent);
+		lock (sent) sent.Clear();
 
 		await server.SendAsync(Encoding.ASCII.GetBytes("Hello\n"));
 		await InterpretAndWaitAsync(server, Frame(Trigger.DONT, Trigger.MCCP2));
@@ -288,7 +271,7 @@ public class MudStandardsConformanceTests : BaseTest
 			.AddPlugin<MCCPProtocol>());
 
 		await InterpretAndWaitAsync(server, Frame(Trigger.DO, Trigger.MCCP2));
-		ClearToStreamStart(sent);
+		lock (sent) sent.Clear();
 		await server.SendAsync(Encoding.ASCII.GetBytes("Copyover in progress\n"));
 		await server.UnannounceSupportAsync();
 		var frames = Snapshot(sent);
@@ -555,9 +538,10 @@ public class MudStandardsConformanceTests : BaseTest
 		await InterpretAndWaitAsync(server, Frame(Trigger.DONT, Trigger.MCCP2));
 		var frames = Snapshot(sent);
 
-		// The marker goes out in the clear with the second stream's first bytes, then the rest of it.
-		await AssertByteArraysEqual(frames[0], Mccp2MarkerAndStreamStart);
-		var second = frames.SelectMany(f => f).Skip(s_mccp2Marker.Length).ToArray();
+		// The marker goes out in the clear, then the second stream.
+		await AssertByteArraysEqual(frames[0],
+			[(byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE]);
+		var second = frames.Skip(1).SelectMany(f => f).ToArray();
 		await Assert.That(InflateComplete(second, out var text)).IsTrue();
 		await Assert.That(text).IsEqualTo("two\r\n");
 		await server.DisposeAsync();
@@ -571,7 +555,7 @@ public class MudStandardsConformanceTests : BaseTest
 			.AddPlugin<MCCPProtocol>());
 
 		await InterpretAndWaitAsync(server, Frame(Trigger.DO, Trigger.MCCP2));
-		ClearToStreamStart(sent);
+		lock (sent) sent.Clear();
 		await InterpretAndWaitAsync(server, Frame(Trigger.DONT, Trigger.MCCP2));
 
 		await Assert.That(InflateComplete(Snapshot(sent).SelectMany(f => f).ToArray(), out var text)).IsTrue();
@@ -593,7 +577,7 @@ public class MudStandardsConformanceTests : BaseTest
 			.AddPlugin<MCCPProtocol>());
 
 		await InterpretAndWaitAsync(server, Frame(Trigger.DO, Trigger.MCCP2));
-		ClearToStreamStart(sent);
+		lock (sent) sent.Clear();
 
 		var writers = Enumerable.Range(0, messages)
 			.Select(i => Task.Run(async () => await server.SendAsync(Encoding.ASCII.GetBytes($"m{i}"))))

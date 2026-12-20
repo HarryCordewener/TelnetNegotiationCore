@@ -102,7 +102,9 @@ public class MCCPTests : BaseTest
 
 		// Assert - Server should send IAC SB MCCP2 IAC SE
 		await Assert.That(_negotiationOutput).IsNotNull();
-		await AssertByteArraysEqual(_negotiationOutput, Mccp2MarkerAndStreamStart);
+		await AssertByteArraysEqual(_negotiationOutput, new byte[] { 
+			(byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE 
+		});
 	}
 
 	[Test]
@@ -253,7 +255,9 @@ public class MCCPTests : BaseTest
 		await InterpretAndWaitAsync(_server_ti, doMccp2);
 		
 		await Assert.That(_negotiationOutput).IsNotNull();
-		await AssertByteArraysEqual(_negotiationOutput, Mccp2MarkerAndStreamStart);
+		await AssertByteArraysEqual(_negotiationOutput, new byte[] { 
+			(byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE 
+		});
 
 		// Step 3: Client receives sub-negotiation - compression should start
 		var sbMccp2 = new byte[] { (byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE };

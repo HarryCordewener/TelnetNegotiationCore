@@ -87,16 +87,6 @@ namespace TelnetNegotiationCore.UnitTests
 		}
 
 		/// <summary>
-		/// What follows the MCCP2 start marker in the same write: the zlib header and an empty stored block,
-		/// so the peer has a stream to start in the read that brought the marker (SharpMUSH issue #3166).
-		/// </summary>
-		protected static readonly byte[] Mccp2StreamStart = [0x78, 0x9C, 0x00, 0x00, 0x00, 0xFF, 0xFF];
-
-		/// <summary>The MCCP2 start marker (IAC SB MCCP2 IAC SE), followed by <see cref="Mccp2StreamStart"/>, as a server sends it.</summary>
-		protected static readonly byte[] Mccp2MarkerAndStreamStart =
-			[0xFF, 0xFA, 0x56, 0xFF, 0xF0, .. Mccp2StreamStart];
-
-		/// <summary>
 		/// Manually compares two byte arrays for equality.
 		/// This is preferred over TUnit's IsEquivalentTo() for array comparisons because:
 		/// - Provides clearer error messages showing the exact byte and index that differs

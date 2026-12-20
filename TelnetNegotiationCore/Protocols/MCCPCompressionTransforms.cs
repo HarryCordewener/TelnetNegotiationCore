@@ -347,17 +347,9 @@ internal sealed class MCCPInflateBudget
 /// Deflates everything this side sends, as one zlib stream for the life of the connection.
 /// </summary>
 /// <remarks>
-/// <para>
 /// Every write is flushed, because the peer cannot decode a partial deflate block and this is a
 /// conversation: a prompt that stays in the encoder until the next write is a prompt the user never
 /// sees. Flushing costs a few bytes per write and is what every MCCP implementation does.
-/// </para>
-/// <para>
-/// The zlib wrapper (RFC 1950: the two-byte header and the Adler-32 trailer) is written here around a
-/// raw deflater, so that <see cref="Start"/> can open the stream before anything is written into it.
-/// The runtime's own <see cref="ZLibStream"/> writes nothing until it has data on some runtimes and an
-/// empty sync flush on others, so it could not be asked for the stream's first bytes.
-/// </para>
 /// </remarks>
 internal sealed class MCCPDeflateTransform : IFinishableOutboundTransform
 {
@@ -365,57 +357,22 @@ internal sealed class MCCPDeflateTransform : IFinishableOutboundTransform
 #if NETSTANDARD2_0
 	private readonly DeflaterOutputStream _deflater;
 #else
-	private readonly DeflateStream _deflater;
+	private readonly ZLibStream _deflater;
 #endif
-	private readonly byte _headerLevel;
-	private bool _started;
-	private bool _wroteData;
-	private uint _adlerA = 1;
-	private uint _adlerB;
 
 	/// <param name="level">How hard to compress. See <see cref="MCCPProtocol.WithCompressionLevel"/>.</param>
 	public MCCPDeflateTransform(CompressionLevel level = CompressionLevel.Optimal)
 	{
-		// The header's FLEVEL bits: informational only (RFC 1950 2.2), every value decodes the same.
-		_headerLevel = level switch
-		{
-			CompressionLevel.NoCompression or CompressionLevel.Fastest => 0x01,
-			CompressionLevel.Optimal => 0x9C,
-			_ => 0xDA,
-		};
 #if NETSTANDARD2_0
 		_deflater = new DeflaterOutputStream(_sink, new Deflater(level switch
 		{
 			CompressionLevel.NoCompression => Deflater.NO_COMPRESSION,
 			CompressionLevel.Fastest => Deflater.BEST_SPEED,
 			_ => Deflater.DEFAULT_COMPRESSION,
-		}, noZlibHeaderOrFooter: true)) { IsStreamOwner = false };
+		})) { IsStreamOwner = false };
 #else
-		_deflater = new DeflateStream(_sink, level, leaveOpen: true);
+		_deflater = new ZLibStream(_sink, level, leaveOpen: true);
 #endif
-	}
-
-	/// <summary>
-	/// The first bytes of the stream, ready to go out with the marker that announces it: the zlib header
-	/// and an empty stored block, which inflates to nothing.
-	/// </summary>
-	/// <remarks>
-	/// The peer is handed something to inflate in the same read as the marker. SimpleMU 4.4 starts its
-	/// inflater on whatever follows the marker in that read and reports a compression error when it is
-	/// nothing (SharpMUSH issue #3166); a server that holds its connect screen behind the opening
-	/// negotiation sent the marker alone, and the client showed the rest of the connection as raw zlib.
-	/// An empty stored block is a complete, byte-aligned deflate block, so whatever the deflater writes
-	/// next follows it as the next block of the same stream.
-	/// </remarks>
-	public ReadOnlyMemory<byte> Start()
-	{
-		if (_started)
-		{
-			return ReadOnlyMemory<byte>.Empty;
-		}
-
-		_started = true;
-		return new byte[] { 0x78, _headerLevel, 0x00, 0x00, 0x00, 0xFF, 0xFF };
 	}
 
 	/// <inheritdoc />
@@ -425,9 +382,6 @@ internal sealed class MCCPDeflateTransform : IFinishableOutboundTransform
 		{
 			return data;
 		}
-
-		var header = Start();
-		UpdateAdler(data.Span);
 
 		if (MemoryMarshal.TryGetArray(data, out var segment) && segment.Array is not null)
 		{
@@ -440,75 +394,36 @@ internal sealed class MCCPDeflateTransform : IFinishableOutboundTransform
 		}
 
 		_deflater.Flush();
-		_wroteData = true;
-		return Take(header, ReadOnlySpan<byte>.Empty);
+		var produced = _sink.ToArray();
+		_sink.SetLength(0);
+		_wroteAny |= produced.Length > 0;
+		return produced;
 	}
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// Closing the deflater writes the final block into the sink; the deflater does not own the sink, so
-	/// the bytes are still there to hand back, and the Adler-32 of everything written goes after them.
+	/// Closing the deflater writes the final block and the Adler-32 trailer into the sink; the
+	/// deflater does not own the sink, so the bytes are still there to hand back.
 	/// </remarks>
 	public ReadOnlyMemory<byte> Finish()
 	{
-		var header = Start();
-
-		// Some runtimes' deflaters (net8.0 and net10.0) write nothing at all when closed before any data
-		// went through, so the final block is written here instead: an empty one, fixed Huffman.
-		if (_wroteData)
-		{
-			_deflater.Dispose();
-		}
-		else
-		{
-			_sink.WriteByte(0x03);
-			_sink.WriteByte(0x00);
-		}
-
-		var adler = (_adlerB << 16) | _adlerA;
-		var trailer = new byte[] { (byte)(adler >> 24), (byte)(adler >> 16), (byte)(adler >> 8), (byte)adler };
-		return Take(header, trailer);
-	}
-
-	private byte[] Take(ReadOnlyMemory<byte> header, ReadOnlySpan<byte> trailer)
-	{
-		var produced = new byte[header.Length + (int)_sink.Length + trailer.Length];
-		header.Span.CopyTo(produced);
-		_sink.Position = 0;
-		var read = 0;
-		while (read < _sink.Length)
-		{
-			read += _sink.Read(produced, header.Length + read, (int)_sink.Length - read);
-		}
-
-		trailer.CopyTo(produced.AsSpan(header.Length + read));
+		_deflater.Dispose();
+		var produced = _sink.ToArray();
 		_sink.SetLength(0);
-		return produced;
+
+		// Some runtimes' ZLibStream (net8.0 and net10.0) write nothing at all when closed before
+		// any data went through. The peer has seen the marker and is waiting for a zlib header, so
+		// an empty stream still has to be a stream.
+		return produced.Length == 0 && !_wroteAny ? s_emptyStream : produced;
 	}
 
-	private void UpdateAdler(ReadOnlySpan<byte> data)
-	{
-		// RFC 1950 8.2, summed in runs short enough that neither sum can overflow before the modulus.
-		const uint modulus = 65521;
-		var a = _adlerA;
-		var b = _adlerB;
-		while (!data.IsEmpty)
-		{
-			var run = Math.Min(data.Length, 5552);
-			foreach (var value in data.Slice(0, run))
-			{
-				a += value;
-				b += a;
-			}
+	/// <summary>
+	/// A complete zlib stream holding nothing: the header, one empty final block, and the Adler-32
+	/// of no bytes (RFC 1950, RFC 1951).
+	/// </summary>
+	private static readonly byte[] s_emptyStream = [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
 
-			a %= modulus;
-			b %= modulus;
-			data = data.Slice(run);
-		}
-
-		_adlerA = a;
-		_adlerB = b;
-	}
+	private bool _wroteAny;
 
 	/// <inheritdoc />
 	public void Dispose()
