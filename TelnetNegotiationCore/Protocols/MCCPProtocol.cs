@@ -406,8 +406,9 @@ public class MCCPProtocol : TelnetProtocolPluginBase
         var pause = version == 2 ? MCCP2StartPause(context) : TimeSpan.Zero;
         await context.Interpreter.SetOutboundByteTransformAsync(
             new MCCPDeflateTransform(_compressionLevel), marker,
-            cancellationToken: context.Interpreter.ProcessingToken, pauseAfterSendFirst: pause);
-        SetEnabled(version, true);
+            cancellationToken: context.Interpreter.ProcessingToken, pauseAfterSendFirst: pause,
+            // Recorded before the pause: a stop asked for during it must see a stream to end.
+            installed: () => SetEnabled(version, true));
 
         if (_onCompressionEnabled != null)
             await _onCompressionEnabled(version, true);

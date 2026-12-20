@@ -290,6 +290,35 @@ public class MudStandardsConformanceTests : BaseTest
 	}
 
 	[Test]
+	public async Task UnannounceDuringTheStartPauseStillEndsTheStream()
+	{
+		var sent = new List<byte[]>();
+		var server = await BuildAndWaitAsync(Builder(TelnetInterpreter.TelnetMode.Server, sent)
+			.AddPlugin(new MCCPProtocol().WithMCCP2StartPause(TimeSpan.FromMilliseconds(500))));
+		lock (sent) sent.Clear();
+
+		byte[] marker = [(byte)Trigger.IAC, (byte)Trigger.SB, (byte)Trigger.MCCP2, (byte)Trigger.IAC, (byte)Trigger.SE];
+		await server.InterpretByteArrayAsync(Frame(Trigger.DO, Trigger.MCCP2));
+		await Assert.That(await PollUntilAsync(() => Contains(Snapshot(sent), marker))).IsTrue();
+
+		// The marker is out and the pause has begun: a copyover now must still end the stream.
+		await server.UnannounceSupportAsync();
+		var frames = Snapshot(sent);
+		var afterMarker = frames.SkipWhile(f => !f.AsSpan().SequenceEqual(marker)).Skip(1).ToArray();
+
+		var refusals = afterMarker.TakeLast(2).ToArray();
+		await AssertByteArraysEqual(refusals[0], Frame(Trigger.WONT, Trigger.MCCP2));
+		await AssertByteArraysEqual(refusals[1], Frame(Trigger.WONT, Trigger.MCCP3));
+
+		var compressed = afterMarker.SkipLast(2).SelectMany(f => f).ToArray();
+		await Assert.That(InflateComplete(compressed, out _)).IsTrue();
+
+		var mccp = server.PluginManager!.GetPlugin<MCCPProtocol>()!;
+		await Assert.That(mccp.IsMCCP2Enabled).IsFalse();
+		await server.DisposeAsync();
+	}
+
+	[Test]
 	public async Task ServerReadsTheTerminalTypeCycleAgainAfterACopyover()
 	{
 		var sent = new List<byte[]>();
