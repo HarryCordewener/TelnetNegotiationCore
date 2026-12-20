@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using TelnetNegotiationCore.Builders;
 using TelnetNegotiationCore.Interpreters;
@@ -694,6 +695,80 @@ public class MCCPCompressedStreamTests : BaseTest
 		await Assert.That(submitted).IsEquivalentTo(new[] { "welcome to the game" });
 
 		await client.DisposeAsync();
+		await server.DisposeAsync();
+	}
+
+	[Test]
+	public async Task AStartPauseHoldsTheStreamBackUntilTheMarkerHasGoneOutAlone()
+	{
+		var pause = TimeSpan.FromMilliseconds(300);
+		var clock = System.Diagnostics.Stopwatch.StartNew();
+		var writes = new List<(TimeSpan At, byte[] Bytes)>();
+		var server = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+			.UseMode(TelnetInterpreter.TelnetMode.Server)
+			.UseLogger(logger)
+			.OnSubmit(NoOpSubmitCallback)
+			.OnNegotiation(data =>
+			{
+				lock (writes) writes.Add((clock.Elapsed, data.ToArray()));
+				return ValueTask.CompletedTask;
+			})
+			.AddPlugin(new MCCPProtocol().WithMCCP2StartPause(pause)));
+
+		lock (writes) writes.Clear();
+		var agreeing = InterpretAndWaitAsync(server, [(byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2]);
+		await PollUntilAsync(() => { lock (writes) return writes.Count > 0; });
+
+		// Written while the pause holds the stream: it waits, then goes out compressed.
+		var banner = Encoding.ASCII.GetBytes("welcome to the game\n");
+		await server.WriteToNetworkAsync(banner);
+		await agreeing;
+
+		(TimeSpan At, byte[] Bytes)[] sent;
+		lock (writes) sent = [.. writes];
+		await Assert.That(sent.Length).IsEqualTo(2);
+		await AssertByteArraysEqual(sent[0].Bytes, s_startMccp2);
+		await Assert.That(sent[1].At - sent[0].At).IsGreaterThanOrEqualTo(pause - TimeSpan.FromMilliseconds(20));
+		await Assert.That(sent[1].Bytes.AsSpan().IndexOf(banner.AsSpan()) < 0).IsTrue();
+
+		var submitted = new List<string>();
+		var client = await BuildClientAsync(submitted, _ => ValueTask.CompletedTask);
+		await InterpretAndWaitAsync(client, s_willMccp2);
+		await InterpretAndWaitAsync(client, Concat(sent[0].Bytes, sent[1].Bytes));
+		await PollUntilAsync(() => submitted.Count > 0);
+		await Assert.That(submitted).IsEquivalentTo(new[] { "welcome to the game" });
+
+		await client.DisposeAsync();
+		await server.DisposeAsync();
+	}
+
+	[Test]
+	public async Task TheStartPauseIsAskedForAtEachStreamStartAndZeroMeansNone()
+	{
+		var asked = 0;
+		var writes = new List<byte[]>();
+		var server = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
+			.UseMode(TelnetInterpreter.TelnetMode.Server)
+			.UseLogger(logger)
+			.OnSubmit(NoOpSubmitCallback)
+			.OnNegotiation(data =>
+			{
+				lock (writes) writes.Add(data.ToArray());
+				return ValueTask.CompletedTask;
+			})
+			.AddPlugin(new MCCPProtocol().WithMCCP2StartPause(() =>
+			{
+				Interlocked.Increment(ref asked);
+				return TimeSpan.Zero;
+			})));
+
+		await InterpretAndWaitAsync(server, [(byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2]);
+		await Assert.That(asked).IsEqualTo(1);
+		await InterpretAndWaitAsync(server, [(byte)Trigger.IAC, (byte)Trigger.DONT, (byte)Trigger.MCCP2]);
+		await InterpretAndWaitAsync(server, [(byte)Trigger.IAC, (byte)Trigger.DO, (byte)Trigger.MCCP2]);
+		await Assert.That(asked).IsEqualTo(2);
+		await Assert.That(server.PluginManager!.GetPlugin<MCCPProtocol>()!.IsMCCP2Enabled).IsTrue();
+
 		await server.DisposeAsync();
 	}
 

@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`MCCPProtocol.WithMCCP2StartPause`.** Holds a server's output back for a moment after the MCCP2
+  start marker, for clients such as SimpleMU 4.4 that show compressed text as garbage when the first
+  compressed bytes arrive with the marker or straight after it. Asked per stream start, so a server
+  can pause only for the clients that need it. Off by default.
+
 - **`mudstd.frame`, revised in December 2026.** `FrameQuery` (`mudstd.frame.query`, no body) and
   `FrameSized.PixelRatio`. `GmcpClientSession.FrameSupport`: when set, the session sends it after
   `Core.Supports.Set` and answers each query with it. `GmcpServerSession` keeps the client's

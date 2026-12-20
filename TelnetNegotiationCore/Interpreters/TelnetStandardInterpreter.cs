@@ -866,11 +866,16 @@ public partial class TelnetInterpreter : IAsyncDisposable
     /// over. Only right when this side chose to stop: a peer that already stopped decoding would read
     /// the ending as text.
     /// </param>
+    /// <param name="pauseAfterSendFirst">
+    /// How long to hold every other write back once <paramref name="sendFirst"/> has gone out, so the
+    /// peer reads it on its own before anything the new transform produces arrives.
+    /// </param>
     internal async ValueTask SetOutboundByteTransformAsync(
         IOutboundByteTransform? transform,
         ReadOnlyMemory<byte> sendFirst = default,
         CancellationToken cancellationToken = default,
-        bool finishPrevious = false)
+        bool finishPrevious = false,
+        TimeSpan pauseAfterSendFirst = default)
     {
         IOutboundByteTransform? previous = null;
         var wrote = false;
@@ -901,6 +906,13 @@ public partial class TelnetInterpreter : IAsyncDisposable
             {
                 await CallbackNegotiationAsync(ending);
                 wrote = true;
+            }
+
+            // Still holding the write lock, so whatever is written meanwhile waits and then goes out
+            // through the new transform.
+            if (wrote && pauseAfterSendFirst > TimeSpan.Zero)
+            {
+                await Task.Delay(pauseAfterSendFirst, cancellationToken);
             }
         }
         catch (Exception installationFailure)

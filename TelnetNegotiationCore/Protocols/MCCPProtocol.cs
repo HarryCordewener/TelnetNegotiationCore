@@ -217,6 +217,45 @@ public class MCCPProtocol : TelnetProtocolPluginBase
         return this;
     }
 
+    private Func<TimeSpan>? _mccp2StartPause;
+
+    /// <summary>
+    /// Pauses this side's output for a moment after it sends the MCCP2 start marker, so the client reads
+    /// the marker on its own before the first compressed bytes arrive. No pause unless this is set.
+    /// </summary>
+    /// <param name="pause">
+    /// Asked each time an MCCP2 stream starts, for how long to wait; <see cref="TimeSpan.Zero"/> means
+    /// no pause. It runs while the client's <c>DO MCCP2</c> is being read, so it must answer from what
+    /// is already known (a terminal type already reported, say) and never wait for more input.
+    /// </param>
+    /// <returns>This instance for fluent chaining</returns>
+    /// <remarks>
+    /// <para>
+    /// For clients that start inflating only from the read after the one that brought the marker.
+    /// SimpleMU 4.4 is one: given the marker and compressed bytes in one read, or in back-to-back
+    /// writes, it reports a compression error and shows the stream as text (SharpMUSH issue #3166).
+    /// A 5 ms gap worked on loopback there, and 150 ms is what was put live.
+    /// </para>
+    /// <para>
+    /// Nothing is written during the pause: writes made meanwhile wait, then go out compressed, so
+    /// nothing can slip out in the clear between the marker and the stream. MCCP3 is not paused; the
+    /// quirk is a client's reading of MCCP2.
+    /// </para>
+    /// </remarks>
+    public MCCPProtocol WithMCCP2StartPause(Func<TimeSpan> pause)
+    {
+        _mccp2StartPause = pause;
+        return this;
+    }
+
+    /// <summary>
+    /// Pauses this side's output for <paramref name="pause"/> after every MCCP2 start marker.
+    /// See <see cref="WithMCCP2StartPause(Func{TimeSpan})"/>.
+    /// </summary>
+    /// <param name="pause">How long to wait; <see cref="TimeSpan.Zero"/> means no pause.</param>
+    /// <returns>This instance for fluent chaining</returns>
+    public MCCPProtocol WithMCCP2StartPause(TimeSpan pause) => WithMCCP2StartPause(() => pause);
+
     public override Type ProtocolType => typeof(MCCPProtocol);
 
     /// <inheritdoc />
@@ -332,7 +371,9 @@ public class MCCPProtocol : TelnetProtocolPluginBase
 
         context.Logger.LogInformation("MCCP{Version}: outbound stream is compressed from here on", version);
 
-        await context.SetOutboundByteTransformAsync(new MCCPDeflateTransform(_compressionLevel), marker);
+        var pause = version == 2 ? _mccp2StartPause?.Invoke() ?? TimeSpan.Zero : TimeSpan.Zero;
+        await context.Interpreter.SetOutboundByteTransformAsync(
+            new MCCPDeflateTransform(_compressionLevel), marker, pauseAfterSendFirst: pause);
         SetEnabled(version, true);
 
         if (_onCompressionEnabled != null)
