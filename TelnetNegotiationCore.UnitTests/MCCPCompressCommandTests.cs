@@ -23,12 +23,15 @@ public class MCCPCompressCommandTests : BaseTest
 		}
 	}
 
-	private async Task<Server> BuildServerAsync(bool withCommand)
+	private Task<Server> BuildServerAsync(bool withCommand) =>
+		BuildServerAsync(withCommand ? m => m.WithCompressCommand() : _ => { });
+
+	private async Task<Server> BuildServerAsync(System.Action<MCCPProtocol> configure)
 	{
 		var submitted = new List<string>();
 		var wire = new List<byte[]>();
 		var mccp = new MCCPProtocol();
-		if (withCommand) mccp.WithCompressCommand();
+		configure(mccp);
 
 		var server = await BuildAndWaitAsync(new TelnetInterpreterBuilder()
 			.UseMode(TelnetInterpreter.TelnetMode.Server)
@@ -151,6 +154,43 @@ public class MCCPCompressCommandTests : BaseTest
 
 		await Assert.That(server.Submitted).IsEquivalentTo(new[] { "compress off", "compress on" });
 		await Assert.That(server.Mccp.IsMCCP2Enabled).IsTrue();
+
+		await server.Interpreter.DisposeAsync();
+	}
+
+	[Test]
+	public async Task TheCommandIsTakenOnlyWhileTheFunctionSaysItIsActive()
+	{
+		var loggedIn = false;
+		var server = await BuildServerAsync(m => m.WithCompressCommand(() => !loggedIn));
+		await InterpretAndWaitAsync(server.Interpreter, s_doMccp2);
+
+		await SendLineAsync(server, "compress off");
+		await SendLineAsync(server, "compress on");
+		await Assert.That(server.Submitted).IsEmpty();
+		await Assert.That(server.Mccp.IsMCCP2Enabled).IsTrue();
+
+		loggedIn = true;
+		await SendLineAsync(server, "compress off");
+
+		await Assert.That(server.Submitted).IsEquivalentTo(new[] { "compress off" });
+		await Assert.That(server.Mccp.IsMCCP2Enabled).IsTrue();
+
+		await server.Interpreter.DisposeAsync();
+	}
+
+	[Test]
+	public async Task TheFunctionIsAskedOnlyForTheCommand()
+	{
+		var asked = 0;
+		var server = await BuildServerAsync(m => m.WithCompressCommand(() => { asked++; return true; }));
+		await InterpretAndWaitAsync(server.Interpreter, s_doMccp2);
+
+		await SendLineAsync(server, "look");
+		await SendLineAsync(server, "compress off");
+
+		await Assert.That(asked).IsEqualTo(1);
+		await Assert.That(server.Submitted).IsEquivalentTo(new[] { "look" });
 
 		await server.Interpreter.DisposeAsync();
 	}

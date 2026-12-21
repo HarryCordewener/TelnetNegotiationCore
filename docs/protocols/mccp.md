@@ -58,6 +58,13 @@ Off ends the stream the orderly way, as `DONT MCCP2` does. On sends a new start 
 pause applies to it as well. `OnCompressionEnabled` reports both changes. Any other line, and any line
 sent before the client agrees to MCCP2, is delivered as usual.
 
+A game with a command of its own named `compress` can take the MCCP one only before login. The
+function is asked each time the command arrives, and `false` sends the line on to `OnSubmit`:
+
+```csharp
+builder.AddPlugin(new MCCPProtocol().WithCompressCommand(() => !session.IsLoggedIn));
+```
+
 ## Client side
 The client automatically responds to server MCCP offers. On `IAC SB MCCP2 IAC SE` it starts inflating everything the server sends; when the server offers MCCP3 it starts compressing everything it writes.
 
