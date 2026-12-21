@@ -287,6 +287,82 @@ public class MCCPProtocol : TelnetProtocolPluginBase
         return MaxMCCP2StartPause;
     }
 
+    private Func<bool>? _compressCommandActive;
+
+    /// <summary>
+    /// Lets a client stop and restart the server's MCCP2 stream by sending <c>compress off</c>,
+    /// <c>compress on</c> or a bare <c>compress</c> (which toggles) as a line of input. Off unless set.
+    /// </summary>
+    /// <returns>This instance for fluent chaining</returns>
+    /// <remarks>
+    /// <para>
+    /// The command comes from the MCCP snippet that most Diku-derived MUDs carry, and some clients rely on
+    /// it to recover. SimpleMU 4.4, on failing to inflate, drops its inflater and sends <c>compress off</c>
+    /// then <c>compress on</c>, expecting the server to end its stream and start a new one. Without the
+    /// command the server keeps compressing, the client shows every packet as text, and the two lines
+    /// reach the application as if the player had typed them.
+    /// </para>
+    /// <para>
+    /// Server side only, and only once the client has agreed to MCCP2: a line taken as the command is
+    /// consumed and never reaches <c>OnSubmit</c>. Any other line, or any line before agreement, is
+    /// delivered as usual. Off ends the stream in the orderly way, as <c>DONT MCCP2</c> does. On sends
+    /// a fresh start marker, so <see cref="WithMCCP2StartPause(Func{TimeSpan})"/> applies to it too.
+    /// <see cref="OnCompressionEnabled"/> reports both, so the application can tell the player.
+    /// </para>
+    /// </remarks>
+    public MCCPProtocol WithCompressCommand() => WithCompressCommand(static () => true);
+
+    /// <summary>
+    /// Lets a client stop and restart the server's MCCP2 stream with the <c>compress</c> command while
+    /// <paramref name="active"/> says so. See <see cref="WithCompressCommand()"/>.
+    /// </summary>
+    /// <param name="active">
+    /// Asked each time a line that is the command arrives; <see langword="false"/> delivers the line to
+    /// the application as usual. A game can answer <see langword="true"/> only until the player has
+    /// logged in, so a softcode command of the same name works once they have. It runs while input is
+    /// being read, so it must answer from what is already known and never wait for more input.
+    /// </param>
+    /// <returns>This instance for fluent chaining</returns>
+    public MCCPProtocol WithCompressCommand(Func<bool> active)
+    {
+        _compressCommandActive = active ?? throw new ArgumentNullException(nameof(active));
+        return this;
+    }
+
+    private enum CompressCommand { None, Toggle, On, Off }
+
+    private static CompressCommand ParseCompressCommand(byte[] line, System.Text.Encoding encoding)
+    {
+        if (line.Length is < 8 or > 64) return CompressCommand.None;
+
+        var parts = encoding.GetString(line).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is 0 or > 2 || !parts[0].Equals("compress", StringComparison.OrdinalIgnoreCase))
+            return CompressCommand.None;
+
+        if (parts.Length == 1) return CompressCommand.Toggle;
+        if (parts[1].Equals("on", StringComparison.OrdinalIgnoreCase)) return CompressCommand.On;
+        if (parts[1].Equals("off", StringComparison.OrdinalIgnoreCase)) return CompressCommand.Off;
+        return CompressCommand.None;
+    }
+
+    private async ValueTask<byte[]?> OnInputLineAsync(byte[] line, System.Text.Encoding encoding, IProtocolContext context)
+    {
+        if (_compressCommandActive is null || !_mccp2Negotiated) return line;
+
+        var command = ParseCompressCommand(line, encoding);
+        if (command == CompressCommand.None || !_compressCommandActive()) return line;
+
+        var on = command == CompressCommand.On || (command == CompressCommand.Toggle && !_mccp2Enabled);
+        context.Logger.LogDebug("MCCP2: client sent the compress command, turning compression {State}", on ? "on" : "off");
+
+        if (on)
+            await StartDeflatingAsync(context, version: 2, s_sbMccp2);
+        else
+            await StopCompressionAsync(context, version: 2, inbound: false);
+
+        return null;
+    }
+
     public override Type ProtocolType => typeof(MCCPProtocol);
 
     /// <inheritdoc />
@@ -299,14 +375,16 @@ public class MCCPProtocol : TelnetProtocolPluginBase
     /// <remarks>
     /// Negotiation acceptance and the compression markers are wired to the generated machine (see
     /// <see cref="OnPeerNegotiatedAsync"/> and <c>OnMccp1MarkerAsync</c>/<c>OnMccp2MarkerAsync</c>/
-    /// <c>OnMccp3MarkerAsync</c>); this hook survives only to register the server's initial offer, a
-    /// cross-cutting mechanism independent of which machine drives byte processing.
+    /// <c>OnMccp3MarkerAsync</c>); this hook registers what is independent of which machine drives byte
+    /// processing: the server's initial offer, and the line observer behind
+    /// <see cref="WithCompressCommand()"/>.
     /// </remarks>
     public override void ConfigureStateMachine(IProtocolContext context)
     {
         if (context.Mode == Interpreters.TelnetInterpreter.TelnetMode.Server)
         {
             context.RegisterInitialNegotiation(async () => await InitiateMCCPServerAsync(context));
+            context.Interpreter.RegisterInputLineObserver((line, encoding) => OnInputLineAsync(line, encoding, context));
         }
     }
 

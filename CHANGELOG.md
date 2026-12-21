@@ -10,6 +10,13 @@ All notable changes to this project will be documented in this file.
   compressed bytes arrive with the marker or straight after it. Asked per stream start, so a server
   can pause only for the clients that need it. Off by default.
 
+- **`MCCPProtocol.WithCompressCommand`.** A server consumes the MCCP snippet's `compress off`,
+  `compress on` and bare `compress` (toggle) lines once the client has agreed to MCCP2. Off ends the
+  stream; on starts a new one. SimpleMU 4.4 sends `compress off` and then `compress on` when it fails to
+  inflate, so it can now recover instead of showing the rest of the session as garbage. Off by default;
+  `WithCompressCommand(Func<bool>)` is asked each time the command arrives, so a game can take it only
+  before login.
+
 - **`mudstd.frame`, revised in December 2026.** `FrameQuery` (`mudstd.frame.query`, no body) and
   `FrameSized.PixelRatio`. `GmcpClientSession.FrameSupport`: when set, the session sends it after
   `Core.Supports.Set` and answers each query with it. `GmcpServerSession` keeps the client's

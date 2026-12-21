@@ -41,6 +41,30 @@ must answer from what is already known and never wait for more input. A client's
 not have arrived by then. A server that decides by terminal type can offer MCCP once TTYPE has
 answered.
 
+### The `compress` command
+
+When SimpleMU 4.4 fails to inflate, it drops its inflater and sends `compress off` and then
+`compress on` as ordinary lines. That is the command from the MCCP snippet most Diku-derived MUDs
+carry, and the client expects it to end the stream and start a new one. `WithCompressCommand` makes
+the server do that:
+
+```csharp
+builder.AddPlugin(new MCCPProtocol().WithCompressCommand());
+```
+
+Once the client has agreed to MCCP2, the server consumes a line of `compress off`, `compress on` or a
+bare `compress` (which toggles). Case and spacing don't matter, and the line never reaches `OnSubmit`.
+Off ends the stream the orderly way, as `DONT MCCP2` does. On sends a new start marker, so the start
+pause applies to it as well. `OnCompressionEnabled` reports both changes. Any other line, and any line
+sent before the client agrees to MCCP2, is delivered as usual.
+
+A game with a command of its own named `compress` can take the MCCP one only before login. The
+function is asked each time the command arrives, and `false` sends the line on to `OnSubmit`:
+
+```csharp
+builder.AddPlugin(new MCCPProtocol().WithCompressCommand(() => !session.IsLoggedIn));
+```
+
 ## Client side
 The client automatically responds to server MCCP offers. On `IAC SB MCCP2 IAC SE` it starts inflating everything the server sends; when the server offers MCCP3 it starts compressing everything it writes.
 
